@@ -182,7 +182,7 @@ public class AutomaticLightningService {
      * @return A tuple with three values: Next Sunrise, next sunset and the current date and time.
      */
     private Tuple3<LocalDateTime, LocalDateTime, LocalDateTime> getNextSunriseAndNextSunset() {
-        var timeOffsetMinutes = 30;
+        var timeOffsetMinutes = 15;
 
         var weather = this.weatherPort.getCurrentWeather(LATITUDE, LONGITUDE);
         var cloudCoverThreshold = 25;
