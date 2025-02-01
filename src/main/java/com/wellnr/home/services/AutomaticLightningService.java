@@ -186,7 +186,7 @@ public class AutomaticLightningService {
 
         var weather = this.weatherPort.getCurrentWeather(LATITUDE, LONGITUDE);
         var cloudCoverThreshold = 25;
-        var maxOffsetMinutesExtension = 90;
+        var maxOffsetMinutesExtension = 30;
         var cloudCover = Math.round(
             (float) Math.max(0, weather.getCloudCover() - 100 + cloudCoverThreshold) / cloudCoverThreshold * maxOffsetMinutesExtension
         );
