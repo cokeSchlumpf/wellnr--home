@@ -1,0 +1,40 @@
+# AGENTS.md
+
+This file provides guidance to coding agents (Claude Code, GitHub Copilot and others) when working with code in this repository.
+
+## What this is
+
+A headless Spring Boot 3.1 / Java 17 home-automation service. It has no UI and no HTTP endpoints of its own. A scheduled job turns lights on and off based on sunrise and sunset, corrected for cloud cover from the Bright Sky weather API.
+
+## Commands
+
+```bash
+./mvnw clean package              # build the jar (runs tests)
+./mvnw clean package -DskipTests  # build without tests (the Dockerfile builds this way, with -Pproduction)
+./mvnw spring-boot:run            # run locally
+./mvnw test                       # all tests
+./mvnw test -Dtest=HomeApplicationTests            # one test class
+./mvnw test -Dtest=HomeApplicationTests#contextLoads  # one test method
+```
+
+The service connects to real infrastructure when it starts, and so does the `@SpringBootTest` `contextLoads` test:
+- The `IMqttClient` bean connects to the broker in `app.mqtt-broker` (`tcp://michael-nuc:1883`) and throws if it can't reach it, so the context fails to start off the home network.
+- `AutomaticLightningService` subscribes and publishes to the real Tasmota MQTT topics as soon as it is constructed, and its 30-second schedule switches physical lights.
+
+`WeatherAPITest` calls the live Bright Sky API; its `@Test` is commented out on purpose.
+
+## Architecture
+
+- `com.wellnr.home.ApplicationSpringConfiguration` wires the infrastructure beans: the MQTT client (Eclipse Paho), the OkHttp client, the `EWeLinkSwitch` for the outside lights (enabled and disabled through webhook URLs under `app.ewelink.outside.*`), and the `WeatherPort`.
+- `framework/` holds the device abstractions. `Device<T, D>` is an observable digital twin with an optional state; it fires `DeviceStateChangedEvent`s through `common.TypedObservableSupport`.
+  - `TasmatoPlug` (the spelling is used throughout the code) talks MQTT. It publishes `ON` or `OFF` to `<prefix>/cmnd/<device>/Power` and reads its state from the `POWER` field of the JSON on `<prefix>/stat/<device>/RESULT`.
+  - `EWeLinkSwitch` sends HTTP GET requests to its webhooks and only remembers the last state it set; it gets no feedback from the device.
+- `ports/weather/` is a port with adapters: `WeatherPort`, implemented by `BrightSightWeatherAPIPort` (Bright Sky, see README.md for a sample response) and wrapped by `CachedWeatherAPIPort`, an in-memory cache that keeps each location for 2 hours.
+- `services/AutomaticLightningService` holds all the automation logic. It hard-codes the location (lat/lon, Europe/Berlin), the 20 plugs `iot-plug-001`…`020` under the `wellnr/home` prefix, and the split into "night lights" and "work lights". Every 30 s, `switchLights()` works out the next sunrise and sunset, shifted by 15 minutes plus up to 30 more minutes when the sky is heavily overcast, and decides between three phases: after midnight, daylight and after sunset. Work lights are also off between 00:30 and 05:30. The service tracks the last state it sent (`nightLightsTurnedOn`, `workLightsTurnedOn`) and sends commands only when that state changes. A commented-out "Christmas" block in the daylight branch is toggled by hand for the season.
+- `com.wellnr.common` is a home-grown functional utility library: `Function0..11`, `Procedure0..2`, `Either`, `Result`, `Tuple2..4` and others in `markup/`, and `Operators`. The code uses `Operators.suppressExceptions` to rethrow checked exceptions as unchecked ones, and `Operators.ignoreExceptions(…, log)` to log an exception and carry on; the scheduled job uses the second so that one failed device does not stop the others. Lombok (`@Value`, `@AllArgsConstructor(staticName = "apply")`, `@Slf4j`) is used throughout.
+
+## Leftovers and deployment
+
+- Vaadin is commented out in `pom.xml`. `frontend/generated/` is stale generated output from it; don't edit it.
+- Paho writes its persistence directories (`testhomewellnrcom-tcpmichael-nuc1883`, `mqtthomewellnrcom-…`) to the repository root; they are gitignored.
+- The service is deployed with CapRover: `captain-definition` points at the multi-stage `Dockerfile`, which runs `com.wellnr.home.HomeApplication` from the exploded jar. The real eWeLink webhook URLs are not in the repository (`application.yaml` holds `"xxx"` placeholders) and must be supplied in the deployment environment.
