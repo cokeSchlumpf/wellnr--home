@@ -3,6 +3,8 @@ package com.wellnr.home.services.overrides;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.wellnr.common.Operators;
 import com.wellnr.home.framework.Origin;
+import com.wellnr.home.services.SunEvent;
+import com.wellnr.home.services.SunTimes;
 import lombok.extern.slf4j.Slf4j;
 import org.eclipse.paho.client.mqttv3.IMqttClient;
 import org.eclipse.paho.client.mqttv3.MqttMessage;
@@ -10,6 +12,7 @@ import org.springframework.stereotype.Component;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
@@ -24,6 +27,9 @@ import java.util.concurrent.ConcurrentHashMap;
  * <p>
  * On startup the broker delivers all retained overrides. The store stays subscribed, so deleting a topic with any MQTT
  * client (publishing an empty retained message) removes the override: the device goes back to the automation.
+ * <p>
+ * Messages written before overrides had a fixed deadline day (field {@code expiry} instead of {@code until} and
+ * {@code untilDate}) are converted when they are read, and written back in the current format.
  */
 @Slf4j
 @Component
@@ -33,13 +39,21 @@ public class ManualOverrides {
 
     private final Map<String, ManualOverride> overrides = new ConcurrentHashMap<>();
 
+    /**
+     * Devices whose override ended (removed here or deleted via MQTT) and that the automation hasn't taken back yet.
+     */
+    private final Set<String> released = ConcurrentHashMap.newKeySet();
+
     private final IMqttClient client;
 
     private final ObjectMapper om;
 
-    public ManualOverrides(IMqttClient client, ObjectMapper om) {
+    private final SunTimes sun;
+
+    public ManualOverrides(IMqttClient client, ObjectMapper om, SunTimes sun) {
         this.client = client;
         this.om = om;
+        this.sun = sun;
 
         Operators.suppressExceptions(() -> client.subscribe(TOPIC_PREFIX + "+", 1, this::handleMessage));
     }
@@ -51,8 +65,28 @@ public class ManualOverrides {
 
     public Optional<ManualOverride> remove(String deviceId) {
         var removed = Optional.ofNullable(overrides.remove(deviceId));
-        removed.ifPresent(o -> publish(deviceId, new byte[0]));
+        removed.ifPresent(o -> {
+            released.add(deviceId);
+            publish(deviceId, new byte[0]);
+        });
         return removed;
+    }
+
+    /**
+     * Returns the devices whose override ended since the last call and that have no new override, and forgets them.
+     */
+    public Set<String> drainReleased() {
+        var result = new java.util.HashSet<String>();
+
+        for (var deviceId : Set.copyOf(released)) {
+            released.remove(deviceId);
+
+            if (!overrides.containsKey(deviceId)) {
+                result.add(deviceId);
+            }
+        }
+
+        return Set.copyOf(result);
     }
 
     public Optional<ManualOverride> get(String deviceId) {
@@ -84,6 +118,7 @@ public class ManualOverrides {
 
         if (payload.length == 0) {
             if (Objects.nonNull(overrides.remove(deviceId))) {
+                released.add(deviceId);
                 log.info("Manual override of `{}` was removed via MQTT", deviceId);
             }
             return;
@@ -95,7 +130,16 @@ public class ManualOverrides {
             if (!override.equals(previous)) {
                 log.info("Manual override of `{}` loaded from MQTT: {}", deviceId, override);
             }
+
+            if (isLegacy(payload)) {
+                log.info("Converting manual override of `{}` to the current format", deviceId);
+                publish(deviceId, toJson(override));
+            }
         });
+    }
+
+    private boolean isLegacy(byte[] payload) {
+        return Operators.ignoreExceptionsWithDefault(() -> !om.readTree(payload).has("untilDate"), false);
     }
 
     byte[] toJson(ManualOverride override) {
@@ -104,7 +148,8 @@ public class ManualOverrides {
             .put("state", override.isOn() ? "ON" : "OFF")
             .put("origin", override.getOrigin().name())
             .put("since", override.getSince().toString())
-            .put("expiry", override.getExpiry().name());
+            .put("until", override.getUntil().getEvent().name())
+            .put("untilDate", override.getUntil().getDate().toString());
 
         return Operators.suppressExceptions(() -> om.writeValueAsBytes(node));
     }
@@ -112,13 +157,18 @@ public class ManualOverrides {
     Optional<ManualOverride> fromJson(String deviceId, byte[] payload) {
         try {
             var node = om.readTree(payload);
+            var since = Instant.parse(node.get("since").asText());
+
+            var until = node.has("untilDate")
+                ? Deadline.apply(SunEvent.valueOf(node.get("until").asText()), LocalDate.parse(node.get("untilDate").asText()))
+                : ExpiryPolicy.valueOf(node.get("expiry").asText()).deadline(since, sun);
 
             return Optional.of(ManualOverride.apply(
                 deviceId,
                 "ON".equals(node.get("state").asText()),
                 Origin.valueOf(node.get("origin").asText()),
-                Instant.parse(node.get("since").asText()),
-                ExpiryPolicy.valueOf(node.get("expiry").asText())
+                since,
+                until
             ));
         } catch (Exception e) {
             log.warn("Ignoring unreadable manual override for `{}`: `{}`", deviceId, new String(payload, StandardCharsets.UTF_8), e);

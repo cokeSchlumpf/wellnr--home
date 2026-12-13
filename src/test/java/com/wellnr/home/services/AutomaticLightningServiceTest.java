@@ -4,13 +4,14 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.wellnr.home.framework.EWeLinkSwitch;
 import com.wellnr.home.ports.weather.Weather;
 import com.wellnr.home.ports.weather.WeatherPort;
-import com.wellnr.home.services.overrides.ExpiryPolicy;
+import com.wellnr.home.services.overrides.Deadline;
 import com.wellnr.home.services.overrides.ManualOverrides;
 import com.wellnr.home.testing.FakeBroker;
 import com.wellnr.home.testing.MutableClock;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 
@@ -35,7 +36,9 @@ class AutomaticLightningServiceTest {
 
     private static final String OVERRIDE_TOPIC = ManualOverrides.TOPIC_PREFIX;
 
-    private final WeatherPort clearSky = (lat, lon) -> Weather.apply(null, 0, 50);
+    private int cloudCover = 0;
+
+    private final WeatherPort weather = (lat, lon) -> Weather.apply(null, cloudCover, 50);
 
     private MutableClock clock;
 
@@ -69,6 +72,24 @@ class AutomaticLightningServiceTest {
     }
 
     @Test
+    void manualOffAfterMidnightHoldsUntilTheEveningOfTheSameDay() {
+        start(tuesday("12:00"));
+        tick(tuesday("12:00"));
+        tick(tuesday("17:00"));
+
+        clock.set(wednesday("00:10"));
+        broker.pressButton(KITCHEN);   // off, after midnight
+        assertEquals(Deadline.apply(SunEvent.SUNSET, LocalDate.parse("2026-11-18")), overrides.get(KITCHEN).orElseThrow().getUntil());
+
+        tick(wednesday("00:45"));
+        tick(wednesday("05:45"));
+        tick(wednesday("09:00"));
+        tick(wednesday("17:00"));
+
+        assertEquals(List.of("Tue 12:00 OFF", "Tue 17:00 ON", "Wed 17:00 ON"), broker.commands(KITCHEN));
+    }
+
+    @Test
     void pressingAgainToMatchTheScheduleEndsTheOverride() {
         start(tuesday("12:00"));
         tick(tuesday("12:00"));
@@ -97,7 +118,7 @@ class AutomaticLightningServiceTest {
 
         clock.set(wednesday("01:00"));
         broker.pressButton(KITCHEN);   // on, while work lights are paused
-        assertEquals(ExpiryPolicy.NEXT_SUNRISE_OR_SUNSET, overrides.get(KITCHEN).orElseThrow().getExpiry());
+        assertEquals(Deadline.apply(SunEvent.SUNRISE, LocalDate.parse("2026-11-18")), overrides.get(KITCHEN).orElseThrow().getUntil());
 
         tick(wednesday("05:45"));
         tick(wednesday("09:00"));
@@ -123,6 +144,43 @@ class AutomaticLightningServiceTest {
 
         assertEquals(List.of("Sat 12:00 ON", "Sat 15:00 ON", "Sun 15:00 ON"), broker.commands(LIVING_ROOM));
         assertTrue(broker.relay(LIVING_ROOM));
+    }
+
+    /**
+     * The case seen live on 13 Dec 2026: at 88 % cloud cover the shifted sunset of the festive Saturday is 14:33
+     * (16:34 - 15 - 16 - 90 min). A press at 14:35 counts as evening and holds until Sunday's sunset. If the sky clears
+     * afterwards, Saturday's sunset moves back to 14:49; the override must still hold until Sunday.
+     */
+    @Test
+    void theDeadlineDayIsDecidedWhenTheButtonIsPressed() {
+        cloudCover = 88;
+        start(saturday("12:00"));
+        tick(saturday("12:00"));
+
+        clock.set(saturday("14:35"));
+        broker.pressButton(LIVING_ROOM);
+        assertEquals(Deadline.apply(SunEvent.SUNSET, LocalDate.parse("2026-12-13")), overrides.get(LIVING_ROOM).orElseThrow().getUntil());
+
+        cloudCover = 0;                   // the sky clears: Saturday's sunset would now be 14:49
+        tick(saturday("15:00"));
+        tick(sunday("14:40"));            // Sunday's sunset at 0 % clouds: 14:49
+        tick(sunday("14:50"));
+
+        assertEquals(List.of("Sat 12:00 ON", "Sun 14:50 ON"), broker.commands(LIVING_ROOM));
+    }
+
+    @Test
+    void theTimeOfTheDeadlineFollowsTheWeather() {
+        start(saturday("12:00"));
+        tick(saturday("12:00"));
+
+        clock.set(saturday("13:00"));
+        broker.pressButton(LIVING_ROOM);  // until Saturday's sunset: 14:49 at 0 % clouds
+
+        cloudCover = 100;                 // overcast: the sunset moves to 14:19
+        tick(saturday("14:20"));
+
+        assertEquals(List.of("Sat 12:00 ON", "Sat 14:20 ON"), broker.commands(LIVING_ROOM));
     }
 
     @Test
@@ -166,8 +224,9 @@ class AutomaticLightningServiceTest {
 
     private void startServiceOnly() {
         var client = broker.newClient();
-        overrides = new ManualOverrides(client, new ObjectMapper());
-        service = new AutomaticLightningService(client, mock(EWeLinkSwitch.class), clearSky, overrides, clock);
+        var sun = new SunSchedule(SunSchedule.HOME_LATITUDE, SunSchedule.HOME_LONGITUDE, weather, clock, SunSchedule.CHRISTMAS_SEASON_EXTRA_MINUTES);
+        overrides = new ManualOverrides(client, new ObjectMapper(), sun);
+        service = new AutomaticLightningService(client, mock(EWeLinkSwitch.class), sun, overrides, clock);
         service.switchDelay = Duration.ZERO;
     }
 

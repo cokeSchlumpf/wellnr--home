@@ -7,6 +7,7 @@ import com.wellnr.home.framework.EWeLinkSwitch;
 import com.wellnr.home.ports.weather.BrightSightWeatherAPIPort;
 import com.wellnr.home.ports.weather.CachedWeatherAPIPort;
 import com.wellnr.home.ports.weather.WeatherPort;
+import com.wellnr.home.services.SunSchedule;
 import lombok.extern.slf4j.Slf4j;
 import okhttp3.OkHttpClient;
 import org.eclipse.paho.client.mqttv3.IMqttClient;
@@ -78,6 +79,13 @@ public class ApplicationSpringConfiguration {
     public WeatherPort getWeatherPort(ObjectMapper om, OkHttpClient client) {
         var impl = new BrightSightWeatherAPIPort(client, om);
         return new CachedWeatherAPIPort(impl);
+    }
+
+    @Bean
+    public SunSchedule getSunSchedule(WeatherPort weatherPort, Clock clock) {
+        return new SunSchedule(
+            SunSchedule.HOME_LATITUDE, SunSchedule.HOME_LONGITUDE, weatherPort, clock, SunSchedule.CHRISTMAS_SEASON_EXTRA_MINUTES
+        );
     }
 
 }
