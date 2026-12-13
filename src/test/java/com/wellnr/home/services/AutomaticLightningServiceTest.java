@@ -72,6 +72,24 @@ class AutomaticLightningServiceTest {
     }
 
     @Test
+    void manualOffAfterMidnightHoldsUntilTheEveningOfTheSameDay() {
+        start(tuesday("12:00"));
+        tick(tuesday("12:00"));
+        tick(tuesday("17:00"));
+
+        clock.set(wednesday("00:10"));
+        broker.pressButton(KITCHEN);   // off, after midnight
+        assertEquals(Deadline.apply(SunEvent.SUNSET, LocalDate.parse("2026-11-18")), overrides.get(KITCHEN).orElseThrow().getUntil());
+
+        tick(wednesday("00:45"));
+        tick(wednesday("05:45"));
+        tick(wednesday("09:00"));
+        tick(wednesday("17:00"));
+
+        assertEquals(List.of("Tue 12:00 OFF", "Tue 17:00 ON", "Wed 17:00 ON"), broker.commands(KITCHEN));
+    }
+
+    @Test
     void pressingAgainToMatchTheScheduleEndsTheOverride() {
         start(tuesday("12:00"));
         tick(tuesday("12:00"));
