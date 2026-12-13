@@ -1,36 +1,50 @@
 package com.wellnr.home.framework;
 
 import com.jayway.jsonpath.JsonPath;
+import com.jayway.jsonpath.PathNotFoundException;
 import com.wellnr.common.Operators;
 import lombok.extern.slf4j.Slf4j;
 import org.eclipse.paho.client.mqttv3.IMqttClient;
 import org.eclipse.paho.client.mqttv3.MqttMessage;
 
 import java.nio.charset.StandardCharsets;
-import java.util.Objects;
+import java.time.Clock;
 import java.util.Optional;
 
+/**
+ * A Tasmota plug, controlled via MQTT.
+ * <p>
+ * Tasmota publishes every relay change on {@code stat/<device>/RESULT}, whatever caused it (a command, the button on
+ * the plug, its web page), and the full state every telemetry period (300 s by default) on
+ * {@code tele/<device>/STATE}. Both feed {@link #stateReported(Object)}; the telemetry catches changes that happened
+ * while the service was disconnected.
+ */
 @Slf4j
 public class TasmatoPlug extends Device<Boolean, TasmatoPlug> {
 
     private final IMqttClient client;
 
+    private final String deviceId;
+
     private final String deviceName;
 
     private final String publishTopic;
 
-    private Boolean isOn = null;
+    public TasmatoPlug(IMqttClient client, String topicPrefix, String deviceId, Clock clock) {
+        super(clock);
 
-    public TasmatoPlug(IMqttClient client, String topicPrefix, String deviceName) {
         this.client = client;
-        this.deviceName = topicPrefix + "/plugs/tasmato/" + deviceName;
-        this.publishTopic = topicPrefix + "/cmnd/" + deviceName + "/Power";
+        this.deviceId = deviceId;
+        this.deviceName = topicPrefix + "/plugs/tasmato/" + deviceId;
+        this.publishTopic = topicPrefix + "/cmnd/" + deviceId + "/Power";
 
         Operators.suppressExceptions(() -> {
-            var statusTopic = topicPrefix + "/stat/" + deviceName + "/RESULT";
+            var statusTopic = topicPrefix + "/stat/" + deviceId + "/RESULT";
+            var telemetryTopic = topicPrefix + "/tele/" + deviceId + "/STATE";
 
-            log.info("Tasmato device `{}` is listening to status topic `{}` ...", deviceName, statusTopic);
-            client.subscribe(statusTopic, this::handleResult);
+            log.info("Tasmato device `{}` is listening to status topic `{}` ...", deviceId, statusTopic);
+            client.subscribe(statusTopic, this::handleMessage);
+            client.subscribe(telemetryTopic, this::handleMessage);
             client.publish(publishTopic, "".getBytes(StandardCharsets.UTF_8), 0, false);
         });
     }
@@ -41,46 +55,58 @@ public class TasmatoPlug extends Device<Boolean, TasmatoPlug> {
     }
 
     @Override
-    public Optional<Boolean> getDeviceState() {
-        return Optional.ofNullable(isOn);
+    public String getDeviceId() {
+        return deviceId;
+    }
+
+    @Override
+    public boolean supportsFeedback() {
+        return true;
     }
 
     public void turnOn() {
-        Operators.suppressExceptions(() -> client.publish(
-            publishTopic,
-            "ON".getBytes(StandardCharsets.UTF_8),
-            0,
-            false
-        ));
+        sendPower(true);
     }
 
     public void turnOff() {
+        sendPower(false);
+    }
+
+    private void sendPower(boolean on) {
+        commandSent(on);
         Operators.suppressExceptions(() -> client.publish(
             publishTopic,
-            "OFF".getBytes(StandardCharsets.UTF_8),
+            (on ? "ON" : "OFF").getBytes(StandardCharsets.UTF_8),
             0,
             false
         ));
     }
 
-    private void handleResult(String topic, MqttMessage msg) {
-        if (topic.endsWith("RESULT")) {
-            var json = new String(msg.getPayload(), StandardCharsets.UTF_8);
-            var isOn = JsonPath.read(json, "$.POWER").equals("ON");
+    private void handleMessage(String topic, MqttMessage msg) {
+        var json = new String(msg.getPayload(), StandardCharsets.UTF_8);
 
-            log.trace("Tasmato device `{}` is `{}`", deviceName, isOn ? "ON" : "OFF");
-
-            if (Objects.isNull(this.isOn)) {
-                this.isOn = isOn;
-                fireEvent(this.isOn, false);
-            } else if (this.isOn != isOn) {
-                this.isOn = isOn;
-                fireEvent(this.isOn, true);
-            } else {
-                fireEvent(this.isOn, false);
-            }
+        if (topic.endsWith("/RESULT") || topic.endsWith("/STATE")) {
+            readPower(json).ifPresent(isOn -> {
+                log.trace("Tasmato device `{}` is `{}` (from `{}`)", deviceId, isOn ? "ON" : "OFF", topic);
+                stateReported(isOn);
+            });
         } else {
-            log.warn("Unhandled message on topic `{}`: `{}`", topic, new String(msg.getPayload(), StandardCharsets.UTF_8));
+            log.warn("Unhandled message on topic `{}`: `{}`", topic, json);
+        }
+    }
+
+    /**
+     * Reads the relay state from a Tasmota JSON message. Results of other commands carry no {@code POWER} field.
+     */
+    static Optional<Boolean> readPower(String json) {
+        try {
+            Object power = JsonPath.read(json, "$.POWER");
+            return Optional.of("ON".equals(power));
+        } catch (PathNotFoundException e) {
+            return Optional.empty();
+        } catch (Exception e) {
+            log.warn("Could not read POWER from `{}`", json, e);
+            return Optional.empty();
         }
     }
 
