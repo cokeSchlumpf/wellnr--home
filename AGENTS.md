@@ -9,6 +9,8 @@ A headless Spring Boot 3.1 / Java 17 home-automation service. It has no UI and n
 ## Commands
 
 ```bash
+# Requires JDK 17: the Lombok version managed by Spring Boot 3.1.3 fails to compile on JDK 21.
+# On macOS: export JAVA_HOME=$(/usr/libexec/java_home -v 17)
 ./mvnw clean package              # build the jar (runs tests)
 ./mvnw clean package -DskipTests  # build without tests (the Dockerfile builds this way, with -Pproduction)
 ./mvnw spring-boot:run            # run locally
@@ -30,7 +32,7 @@ The service connects to real infrastructure when it starts, and so does the `@Sp
   - `TasmatoPlug` (the spelling is used throughout the code) talks MQTT. It publishes `ON` or `OFF` to `<prefix>/cmnd/<device>/Power` and reads its state from the `POWER` field of the JSON on `<prefix>/stat/<device>/RESULT`.
   - `EWeLinkSwitch` sends HTTP GET requests to its webhooks and only remembers the last state it set; it gets no feedback from the device.
 - `ports/weather/` is a port with adapters: `WeatherPort`, implemented by `BrightSightWeatherAPIPort` (Bright Sky, see README.md for a sample response) and wrapped by `CachedWeatherAPIPort`, an in-memory cache that keeps each location for 2 hours.
-- `services/AutomaticLightningService` holds all the automation logic. It hard-codes the location (lat/lon, Europe/Berlin), the 20 plugs `iot-plug-001`…`020` under the `wellnr/home` prefix, and the split into "night lights" and "work lights". Every 30 s, `switchLights()` works out the next sunrise and sunset, shifted by 15 minutes plus up to 30 more minutes when the sky is heavily overcast, and decides between three phases: after midnight, daylight and after sunset. Work lights are also off between 00:30 and 05:30. The service tracks the last state it sent (`nightLightsTurnedOn`, `workLightsTurnedOn`) and sends commands only when that state changes. A commented-out "Christmas" block in the daylight branch is toggled by hand for the season.
+- `services/AutomaticLightningService` holds all the automation logic. It hard-codes the location (lat/lon, Europe/Berlin), the 20 plugs `iot-plug-001`…`020` under the `wellnr/home` prefix, and the split into "night lights" and "work lights". Every 30 s, `switchLights()` works out the next sunrise and sunset, shifted by 15 minutes plus up to 30 more minutes when the sky is heavily overcast, and decides between three phases: after midnight, daylight and after sunset. Work lights are also off between 00:30 and 05:30. The service tracks the last state it sent (`nightLightsTurnedOn`, `workLightsTurnedOn`) and sends commands only when that state changes. `FestiveDays` defines the Christmas season, from the Saturday before the first Advent Sunday through Jan 6. On festive days, which are the weekends of that season plus Dec 24, 25, 26 and 31 and Jan 1, every light stays on for the whole day and the sun-based logic is skipped. On the other days of the season, the sunrise and sunset shift grows by `CHRISTMAS_SEASON_EXTRA_MINUTES`.
 - `com.wellnr.common` is a home-grown functional utility library: `Function0..11`, `Procedure0..2`, `Either`, `Result`, `Tuple2..4` and others in `markup/`, and `Operators`. The code uses `Operators.suppressExceptions` to rethrow checked exceptions as unchecked ones, and `Operators.ignoreExceptions(…, log)` to log an exception and carry on; the scheduled job uses the second so that one failed device does not stop the others. Lombok (`@Value`, `@AllArgsConstructor(staticName = "apply")`, `@Slf4j`) is used throughout.
 
 ## Leftovers and deployment
