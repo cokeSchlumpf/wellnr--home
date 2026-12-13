@@ -195,8 +195,8 @@
 
 <h3>Seeing what the automation thinks, without a UI</h3>
 <ul>
-  <li><strong>Log lines:</strong> <code>Manual override: `iot-plug-009` OFF until Mon 16:33 (NEXT_SUNSET)</code>, <code>Manual override of `iot-plug-009` (OFF) expired</code>, <code>`iot-plug-009` is back to automatic: turning it ON</code>.</li>
-  <li><strong>The override store itself:</strong> each active override is a retained message on <code>wellnr/home/automation/overrides/&lt;device-id&gt;</code>, e.g. <code>{"deviceId":"iot-plug-009","state":"OFF","origin":"EXTERNAL","since":"2026-12-13T20:04:12Z","expiry":"NEXT_SUNSET"}</code>. Any MQTT client (MQTT Explorer, <code>mosquitto_sub</code>) shows them; deleting a topic (an empty retained message) sends that plug back to the automation. The broker holds at most one message per device, and nothing else accumulates.</li>
+  <li><strong>Log lines:</strong> <code>Manual override: `iot-plug-009` OFF until the sunset of 2026-12-14 (currently expected at 14:33)</code>, <code>Manual override of `iot-plug-009` (OFF) expired</code>, <code>`iot-plug-009` is back to automatic: turning it ON</code>.</li>
+  <li><strong>The override store itself:</strong> each active override is a retained message on <code>wellnr/home/automation/overrides/&lt;device-id&gt;</code>, e.g. <code>{"deviceId":"iot-plug-009","state":"OFF","origin":"EXTERNAL","since":"2026-12-13T13:35:20Z","until":"SUNSET","untilDate":"2026-12-14"}</code>. Any MQTT client (MQTT Explorer, <code>mosquitto_sub</code>) shows them; deleting a topic (an empty retained message) sends that plug back to the automation. The broker holds at most one message per device, and nothing else accumulates.</li>
 </ul>
 
 <!-- ============================================================ -->
@@ -710,7 +710,7 @@ synchronized void reconcile() {
 
 <p>Two details that matter:</p>
 <ul>
-  <li><strong>Overrides store the policy, not a timestamp.</strong> "Next SUNSET after 21:00" is resolved against the current timeline every time, so if the clouds move the automation's sunset by 20 minutes, the override's expiry moves with it. Once an override has expired it is removed, so it can't come back.</li>
+  <li><strong>Overrides store the day and the event, not a timestamp.</strong> When the button is pressed, the policy decides <em>which</em> event ends the override, e.g. "the sunset of Mon 2026-12-14". Each check computes that day's event time with the current weather, so if the clouds move the automation's sunset by 20 minutes, the expiry moves with it, but never to another day. (The first version re-decided the day on every check; on 13 Dec 2026 a press at 14:35, two minutes after the cloudy 14:33 sunset, showed that clearing clouds could have flipped the outcome.)</li>
   <li><strong>The engine never calls <code>LocalDate.now()</code>.</strong> Time comes from an injected <code>java.time.Clock</code>, and the weather only enters through the <code>Timeline</code>. That makes the next point possible.</li>
 </ul>
 

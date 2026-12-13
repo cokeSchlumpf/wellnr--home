@@ -6,8 +6,6 @@ import com.wellnr.home.framework.DeviceStateChangedEvent;
 import com.wellnr.home.framework.EWeLinkSwitch;
 import com.wellnr.home.framework.Origin;
 import com.wellnr.home.framework.TasmatoPlug;
-import com.wellnr.home.ports.weather.WeatherPort;
-import com.wellnr.home.services.overrides.ExpiryPolicy;
 import com.wellnr.home.services.overrides.ManualOverride;
 import com.wellnr.home.services.overrides.ManualOverrides;
 import lombok.extern.slf4j.Slf4j;
@@ -22,12 +20,10 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -36,19 +32,9 @@ import java.util.stream.Stream;
 @Component
 public class AutomaticLightningService {
 
-    private static final double LATITUDE = 49.442009;
-
-    private static final double LONGITUDE = 6.636030;
-
     private static final String TOPIC_PREFIX = "wellnr/home";
 
-    /**
-     * On weekdays of the Christmas season that are not festive days, the lights stay on this much longer
-     * after sunrise and turn on this much earlier before sunset.
-     */
-    private static final int CHRISTMAS_SEASON_EXTRA_MINUTES = 90;
-
-    private static final DateTimeFormatter LOG_TIME = DateTimeFormatter.ofPattern("EEE HH:mm");
+    private static final DateTimeFormatter LOG_TIME = DateTimeFormatter.ofPattern("HH:mm");
 
     private final List<TasmatoPlug> nightLights;
 
@@ -60,7 +46,7 @@ public class AutomaticLightningService {
 
     private final ManualOverrides overrides;
 
-    private final SunSchedule sunSchedule;
+    private final SunTimes sunSchedule;
 
     private final Clock clock;
 
@@ -77,10 +63,8 @@ public class AutomaticLightningService {
      */
     Duration switchDelay = Duration.ofMillis(300);
 
-    private Set<String> overriddenAtLastRun = Set.of();
-
     public AutomaticLightningService(
-        IMqttClient client, EWeLinkSwitch outsideSwitch, WeatherPort weatherPort, ManualOverrides overrides, Clock clock) {
+        IMqttClient client, EWeLinkSwitch outsideSwitch, SunTimes sunSchedule, ManualOverrides overrides, Clock clock) {
 
         this.clock = clock;
         this.overrides = overrides;
@@ -120,7 +104,7 @@ public class AutomaticLightningService {
             .collect(Collectors.toUnmodifiableMap(TasmatoPlug::getDeviceId, Function.identity()));
 
         this.outsideSwitch = outsideSwitch;
-        this.sunSchedule = new SunSchedule(LATITUDE, LONGITUDE, weatherPort, clock, CHRISTMAS_SEASON_EXTRA_MINUTES);
+        this.sunSchedule = sunSchedule;
         this.nightLightsTurnedOn = null;
         this.workLightsTurnedOn = null;
 
@@ -197,12 +181,12 @@ public class AutomaticLightningService {
             return;
         }
 
-        var override = ManualOverride.apply(plug.getDeviceId(), on, event.getOrigin(), event.getAt(), ExpiryPolicy.natural(on));
+        var override = ManualOverride.natural(plug.getDeviceId(), on, event.getOrigin(), event.getAt(), sunSchedule);
         overrides.put(override);
 
         log.info(
-            "Manual override: `{}` {} until {} ({})",
-            plug.getDeviceId(), onOff(on), describeExpiry(override), override.getExpiry()
+            "Manual override: `{}` {} until the {} (currently expected at {})",
+            plug.getDeviceId(), onOff(on), override.getUntil(), describeExpiry(override)
         );
     }
 
@@ -222,12 +206,7 @@ public class AutomaticLightningService {
      * state its group has now, unless it already has it.
      */
     private void applyScheduleToReleasedPlugs() {
-        var current = overrides.deviceIds();
-        var released = new HashSet<>(overriddenAtLastRun);
-        released.removeAll(current);
-        overriddenAtLastRun = current;
-
-        released.stream()
+        overrides.drainReleased().stream()
             .map(plugsById::get)
             .filter(Objects::nonNull)
             .forEach(plug -> scheduledState(plug).ifPresent(on -> {

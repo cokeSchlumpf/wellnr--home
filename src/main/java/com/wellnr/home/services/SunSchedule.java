@@ -22,6 +22,19 @@ import java.util.function.Function;
  */
 public class SunSchedule implements SunTimes {
 
+    /**
+     * Location of the house.
+     */
+    public static final double HOME_LATITUDE = 49.442009;
+
+    public static final double HOME_LONGITUDE = 6.636030;
+
+    /**
+     * On days of the Christmas season, the lights stay on this much longer after sunrise and turn on this much
+     * earlier before sunset (festive days keep them on all day anyway).
+     */
+    public static final int CHRISTMAS_SEASON_EXTRA_MINUTES = 90;
+
     private static final int BASE_OFFSET_MINUTES = 15;
 
     private static final int CLOUD_COVER_THRESHOLD = 25;
@@ -55,15 +68,32 @@ public class SunSchedule implements SunTimes {
     }
 
     @Override
+    public Instant at(LocalDate date, SunEvent event) {
+        return at(date, event, offset());
+    }
+
+    @Override
     public Instant nextSunrise(Instant after) {
         var offset = offset();
-        return next(after, date -> official(calculator::getOfficialSunriseCalendarForDate, date).plus(offset));
+        return next(after, date -> at(date, SunEvent.SUNRISE, offset));
     }
 
     @Override
     public Instant nextSunset(Instant after) {
         var offset = offset();
-        return next(after, date -> official(calculator::getOfficialSunsetCalendarForDate, date).minus(offset));
+        return next(after, date -> at(date, SunEvent.SUNSET, offset));
+    }
+
+    @Override
+    public ZoneId getZone() {
+        return zone;
+    }
+
+    private Instant at(LocalDate date, SunEvent event, Duration offset) {
+        return switch (event) {
+            case SUNRISE -> official(calculator::getOfficialSunriseCalendarForDate, date).plus(offset);
+            case SUNSET -> official(calculator::getOfficialSunsetCalendarForDate, date).minus(offset);
+        };
     }
 
     /**

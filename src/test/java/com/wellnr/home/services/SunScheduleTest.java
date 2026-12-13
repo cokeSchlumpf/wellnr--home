@@ -26,6 +26,15 @@ class SunScheduleTest {
     }
 
     @Test
+    void timeOfAnEventOnAGivenDay() {
+        var clock = new MutableClock(LocalDateTime.parse("2026-11-17T12:00"));
+        var schedule = new SunSchedule(LAT, LON, (lat, lon) -> Weather.apply(null, 0, 50), clock, 90);
+
+        assertEquals(at("2026-11-19T08:05"), schedule.at(java.time.LocalDate.parse("2026-11-19"), SunEvent.SUNRISE));
+        assertEquals(at("2026-11-19T16:32"), schedule.at(java.time.LocalDate.parse("2026-11-19"), SunEvent.SUNSET));
+    }
+
+    @Test
     void nextMeansStrictlyAfter() {
         var clock = new MutableClock(LocalDateTime.parse("2026-11-17T16:34"));
         var schedule = new SunSchedule(LAT, LON, (lat, lon) -> Weather.apply(null, 0, 50), clock, 90);
