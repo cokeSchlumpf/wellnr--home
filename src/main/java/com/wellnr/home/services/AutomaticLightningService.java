@@ -13,6 +13,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.util.Calendar;
@@ -27,6 +28,12 @@ public class AutomaticLightningService {
     private static final double LATITUDE = 49.442009;
 
     private static final double LONGITUDE = 6.636030;
+
+    /**
+     * On weekdays of the Christmas season that are not festive days, the lights stay on this much longer
+     * after sunrise and turn on this much earlier before sunset.
+     */
+    private static final int CHRISTMAS_SEASON_EXTRA_MINUTES = 90;
 
     private final List<TasmatoPlug> nightLights;
 
@@ -87,6 +94,12 @@ public class AutomaticLightningService {
 
     @Scheduled(fixedRate = 30_000)
     public void switchLights() {
+        if (FestiveDays.isFestiveDay(LocalDate.now(this.timeZone.toZoneId()))) {
+            Operators.ignoreExceptions(this::turnOnNightLights, log);
+            Operators.ignoreExceptions(this::turnOnWorkLights, log);
+            return;
+        }
+
         var nextSunriseAndNextSunset = this.getNextSunriseAndNextSunset();
 
         var shutdownWorkLightsTime = LocalTime.parse("00:30:00");
@@ -108,14 +121,8 @@ public class AutomaticLightningService {
                 Operators.ignoreExceptions(this::turnOffWorkLights, log);
             }
         } else if (!sunriseIsToday && sunsetIsToday) { // during daylight
-            /* Usually */
             Operators.ignoreExceptions(this::turnOffNightLights, log);
             Operators.ignoreExceptions(this::turnOffWorkLights, log);
-            /* Christmas Days */
-            /*
-            Operators.ignoreExceptions(this::turnOnNightLights, log);
-            Operators.ignoreExceptions(this::turnOnWorkLights, log);
-            */
         } else { // after sunset
             Operators.ignoreExceptions(this::turnOnNightLights, log);
             Operators.ignoreExceptions(this::turnOnWorkLights, log);
@@ -191,6 +198,10 @@ public class AutomaticLightningService {
             (float) Math.max(0, weather.getCloudCover() - 100 + cloudCoverThreshold) / cloudCoverThreshold * maxOffsetMinutesExtension
         );
         timeOffsetMinutes += cloudCover;
+
+        if (FestiveDays.isInChristmasSeason(LocalDate.now(this.timeZone.toZoneId()))) {
+            timeOffsetMinutes += CHRISTMAS_SEASON_EXTRA_MINUTES;
+        }
 
         var calendar = Calendar.getInstance(timeZone);
         var sunrise = toLocalDateTime(sunriseSunsetCalculator.getOfficialSunriseCalendarForDate(calendar))
