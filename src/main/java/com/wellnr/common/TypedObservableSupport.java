@@ -1,13 +1,20 @@
 package com.wellnr.common;
 
 import lombok.Value;
+import lombok.extern.slf4j.Slf4j;
 
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 
+/**
+ * Thread-safe observable: observers may be added and removed on any thread while events are fired on another one
+ * (for example on the MQTT callback thread). An observer that throws is logged and does not stop the other observers.
+ */
+@Slf4j
 public class TypedObservableSupport<T> implements TypedObservable<T> {
 
-    private final Map<RegistrationImpl, TypedObserver<T>> observers = new HashMap<>();
+    private final Map<RegistrationImpl, TypedObserver<T>> observers = new ConcurrentHashMap<>();
 
     private final Executor executionContext;
 
@@ -28,14 +35,20 @@ public class TypedObservableSupport<T> implements TypedObservable<T> {
     }
 
     public void fireEvent(T event) {
-        if (Objects.isNull(executionContext)) {
-            for (var observer : observers.values()) {
-                observer.run(event);
+        for (var observer : observers.values()) {
+            if (Objects.isNull(executionContext)) {
+                notify(observer, event);
+            } else {
+                executionContext.execute(() -> notify(observer, event));
             }
-        } else {
-            for (var observer : observers.values()) {
-                executionContext.execute(() -> observer.run(event));
-            }
+        }
+    }
+
+    private void notify(TypedObserver<T> observer, T event) {
+        try {
+            observer.run(event);
+        } catch (Exception e) {
+            log.warn("Observer failed to handle event `{}`", event, e);
         }
     }
 

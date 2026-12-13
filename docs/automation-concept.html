@@ -1,0 +1,877 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>wellnr--home · The plug button is the user interface</title>
+<style>
+  :root {
+    --ink: #1d232a; --muted: #5b6672; --line: #d9dee3; --bg: #fbfbf9; --card: #ffffff;
+    --accent: #1f6f8b; --accent-soft: #e6f1f5; --warn: #9a5b00; --warn-soft: #fff4e0;
+    --ok: #2d6a3e; --ok-soft: #e8f4ea; --code: #f2f4f6;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 920px; margin: 0 auto; padding: 48px 24px 96px; }
+  h1 { font-size: 2rem; line-height: 1.2; margin: 0 0 8px; }
+  h2 { font-size: 1.4rem; margin: 56px 0 12px; padding-top: 16px; border-top: 1px solid var(--line); }
+  h3 { font-size: 1.1rem; margin: 28px 0 8px; }
+  p, li { max-width: 72ch; }
+  .sub { color: var(--muted); margin: 0 0 32px; }
+  code { background: var(--code); padding: 1px 5px; border-radius: 4px; font-size: .9em;
+         font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  pre { background: var(--code); padding: 14px 16px; border-radius: 8px; overflow-x: auto;
+        font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  pre code { background: none; padding: 0; }
+  table { border-collapse: collapse; width: 100%; margin: 12px 0 20px; font-size: .95rem; }
+  th, td { text-align: left; vertical-align: top; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+  th { font-weight: 600; color: var(--muted); font-size: .85rem; text-transform: uppercase; letter-spacing: .03em; }
+  .tldr { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 20px 24px; }
+  .tldr dt { font-weight: 600; margin-top: 12px; }
+  .tldr dt:first-child { margin-top: 0; }
+  .tldr dd { margin: 2px 0 0; }
+  .callout { border-left: 4px solid var(--accent); background: var(--accent-soft); padding: 12px 16px; border-radius: 0 8px 8px 0; margin: 16px 0; }
+  .callout.warn { border-color: var(--warn); background: var(--warn-soft); }
+  .callout.ok { border-color: var(--ok); background: var(--ok-soft); }
+  .decision { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px 18px; margin: 14px 0; }
+  .decision h4 { margin: 0 0 4px; font-size: 1rem; }
+  .decision .rec { color: var(--ok); font-weight: 600; }
+  .tag { display: inline-block; font-size: .75rem; font-weight: 600; padding: 1px 8px; border-radius: 99px;
+         background: var(--accent-soft); color: var(--accent); }
+  .tag.rec { background: var(--ok-soft); color: var(--ok); }
+  figure { margin: 20px 0; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
+  figcaption { color: var(--muted); font-size: .9rem; margin-top: 8px; }
+  svg text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  nav ol { columns: 2; padding-left: 20px; }
+  .muted { color: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+
+<h1>The plug button is the user interface</h1>
+<div class="callout ok"><p style="margin:0"><strong>Status, 13 Dec 2026:</strong> version 1 (sections 4 and 5, steps 1–4 of the plan) is implemented on branch <code>feat/manual-overrides</code>, with overrides persisted as retained MQTT messages. The rule engine (section 6) is not started.</p></div>
+<p class="sub">How wellnr--home can notice a person switching a light, respect that decision until a natural point in time, and grow into a small rule engine. A web UI comes later. Analysis of <code>main</code> at <code>46e097b</code> and of live MQTT traffic, 13 Dec 2026.</p>
+
+<div class="tldr">
+<dl>
+  <dt>Can we detect when a person switches a light?</dt>
+  <dd>Yes, and it was checked live. Pressing the button on <code>iot-plug-009</code> at 13:53:19 produced <code>stat/iot-plug-009/RESULT {"POWER":"OFF"}</code> with no command before it. The running service already receives this message; nothing listens to it yet.</dd>
+  <dt>What should happen then?</dt>
+  <dd>The service treats it as a manual decision and leaves the light alone for a natural period: a manual <strong>off</strong> holds until the next sunset (the light is back with the next evening, not in the morning), a manual <strong>on</strong> until the next sunrise or sunset. 00:30 and 05:30 never end it.</dd>
+  <dt>Where does it go in the architecture?</dt>
+  <dd>The device twin says <em>whether</em> a change was caused by our own command (<code>Origin.EXTERNAL</code> vs. <code>COMMANDED</code>); the automation decides what an external change <em>means</em> (an override with natural expiry). Later, a layered desired-state engine replaces the hand-written phases: overrides ▸ modes ▸ schedule rules, and one reconciler that sends a command only when a decision changes.</dd>
+  <dt>How much work?</dt>
+  <dd>Version 1 inside the existing service: about 1½–2 days including the fixes it needs and tests. The rule engine: another 3–4 days. A web UI is optional and can come afterwards.</dd>
+</dl>
+</div>
+
+<nav>
+<h3>Contents</h3>
+<ol>
+  <li><a href="#today">What is there today</a></li>
+  <li><a href="#button">The plug button as the user interface</a></li>
+  <li><a href="#expiry">Who wins: the natural expiry</a></li>
+  <li><a href="#origin">Detecting manual changes in the device layer</a></li>
+  <li><a href="#v1">Version 1: the smallest change that works</a></li>
+  <li><a href="#arch">Target architecture: a rule engine for desired state</a></li>
+  <li><a href="#later-areas">Later: rooms, groups, scenes, smarter buttons</a></li>
+  <li><a href="#later-ui">Later: a web UI</a></li>
+  <li><a href="#fix">Things to fix first</a></li>
+  <li><a href="#plan">Steps and effort</a></li>
+  <li><a href="#decisions">Decisions to take</a></li>
+</ol>
+</nav>
+
+<!-- ============================================================ -->
+<h2 id="today">1. What is there today</h2>
+
+<table>
+<tr><th>Finding</th><th>Where</th><th>What it means</th></tr>
+<tr><td>Devices are digital twins with an observable state: <code>Device&lt;T, D&gt;</code> fires <code>DeviceStateChangedEvent</code>. <strong>Nobody subscribes</strong> to these events.</td>
+    <td><code>framework/Device.java</code></td><td>The hook for reacting to button presses exists already.</td></tr>
+<tr><td><code>TasmatoPlug</code> asks for the state at startup (empty publish on <code>cmnd/…/Power</code>) and listens to <code>stat/…/RESULT</code>, which also reports presses of the plug's button.</td>
+    <td><code>framework/TasmatoPlug.java</code></td><td>Manual changes reach the service today.</td></tr>
+<tr><td><code>DeviceStateChangedEvent.fromDevice</code> is <code>true</code> whenever a known state changes, <em>including after our own commands</em>.</td>
+    <td>same</td><td>It can't tell a button press from a confirmation; replaced by <code>Origin</code> (section 4).</td></tr>
+<tr><td><code>EWeLinkSwitch</code> (outside lights) has <strong>no feedback</strong>; it remembers the last webhook that succeeded.</td>
+    <td><code>framework/EWeLinkSwitch.java</code></td><td>Manual changes of the outside light can't be detected.</td></tr>
+<tr><td>By design, the automation only sends commands when its <em>group</em> flag changes (<code>nightLightsTurnedOn</code>, <code>workLightsTurnedOn</code>), so a light switched by hand stays that way until the next phase change.</td>
+    <td><code>services/AutomaticLightningService.java</code></td><td>The right instinct. It fails in three cases: after a restart (flags start as <code>null</code>, everything is re-sent), at 05:30 (the work flag flips back to on), and on festive weekends (the flag never changes, so a manual off holds until Monday).</td></tr>
+<tr><td>All 20 plugs are created inside that service's constructor; four are called <code>unknownLights01…04</code>.</td>
+    <td>same</td><td>No other bean can reach a device; a small device registry helps.</td></tr>
+<tr><td>Time comes from <code>LocalDate.now(…)</code> and <code>LocalTime.now(…)</code>.</td>
+    <td>same, <code>FestiveDays</code></td><td>Rules can't be tested at a given time of day until a <code>java.time.Clock</code> is injected.</td></tr>
+<tr><td>Observers are kept in a plain <code>HashMap</code>; device state fields are not <code>volatile</code>.</td>
+    <td><code>common/TypedObservableSupport.java</code></td><td>Fine with one thread; MQTT callbacks writing overrides while the scheduler reads them need thread-safe structures.</td></tr>
+<tr><td>Spring Boot already runs an embedded web server (<code>spring-boot-starter-web</code>), unused.</td>
+    <td><code>pom.xml</code></td><td>A web UI later needs no new dependency (section 8).</td></tr>
+</table>
+
+<!-- ============================================================ -->
+<h2 id="button">2. The plug button as the user interface</h2>
+
+<h3>What the plugs publish (observed live)</h3>
+<p>Captured read-only from <code>tcp://michael-nuc:1883</code>, topic filter <code>wellnr/home/#</code>, on 13 Dec 2026 between 13:51 and 13:57.</p>
+<table>
+<tr><th>Topic</th><th>When</th><th>Content</th><th>Use</th></tr>
+<tr><td><code>stat/&lt;plug&gt;/RESULT</code><br><code>stat/&lt;plug&gt;/POWER</code></td><td>On every relay change, whatever caused it: our command, the button, the Tasmota web page</td><td><code>{"POWER":"OFF"}</code> / <code>OFF</code></td><td>The main signal. Doesn't say <em>who</em> switched.</td></tr>
+<tr><td><code>tele/&lt;plug&gt;/STATE</code></td><td>Every 300 s per plug</td><td>Uptime, Wi-Fi, <code>"POWER":"ON"</code></td><td>Catches a change the service missed while disconnected.</td></tr>
+<tr><td><code>tele/&lt;plug&gt;/SENSOR</code></td><td>Every 300 s per plug</td><td>Energy: <code>"Power": 25</code> (W), totals</td><td>Shows whether a lamp actually draws power. <code>iot-plug-018</code> reports <code>POWER: ON</code> at 0 W: switched off at the lamp, or nothing plugged in.</td></tr>
+<tr><td><code>tele/&lt;plug&gt;/LWT</code> (retained)</td><td>On connect / loss of connection</td><td><code>Online</code> / <code>Offline</code></td><td>All 20 were <code>Online</code>. <code>Offline</code> means the plug has no power or Wi-Fi.</td></tr>
+<tr><td><code>cmnd/&lt;plug&gt;/Power</code></td><td>When the service (or anyone) sends a command</td><td><code>ON</code>, <code>OFF</code>, empty = query</td><td>None appeared during the test, so the press was not preceded by a command.</td></tr>
+</table>
+<pre><code>13:53:19 wellnr/home/stat/iot-plug-009/RESULT {"POWER":"OFF"}     ← button pressed (piano lights)
+13:53:19 wellnr/home/stat/iot-plug-009/POWER OFF
+         … no cmnd/… from the service: today nothing reacts …
+13:56:58 wellnr/home/tele/iot-plug-009/STATE {… "POWER":"ON" …}    ← pressed again in between</code></pre>
+
+<h3>What happens when someone presses the button</h3>
+<figure>
+<svg viewBox="0 0 900 640" width="100%" role="img" aria-label="Sequence: button press becomes an override, and the override expires at sunset">
+  <defs>
+    <marker id="arr" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#1d232a"/></marker>
+  </defs>
+  <g font-size="13" text-anchor="middle" font-weight="600">
+    <rect x="20" y="10" width="120" height="34" rx="6" fill="#e6f1f5" stroke="#1f6f8b"/><text x="80" y="32">Person</text>
+    <rect x="195" y="10" width="130" height="34" rx="6" fill="#e6f1f5" stroke="#1f6f8b"/><text x="260" y="32">Tasmota plug</text>
+    <rect x="375" y="10" width="130" height="34" rx="6" fill="#e6f1f5" stroke="#1f6f8b"/><text x="440" y="32">MQTT broker</text>
+    <rect x="545" y="10" width="150" height="34" rx="6" fill="#e8f4ea" stroke="#2d6a3e"/><text x="620" y="32">Device twin</text>
+    <rect x="725" y="10" width="150" height="34" rx="6" fill="#fff4e0" stroke="#9a5b00"/><text x="800" y="32">Automation</text>
+  </g>
+  <g stroke="#b8c0c8" stroke-dasharray="4 4">
+    <line x1="80" y1="44" x2="80" y2="630"/><line x1="260" y1="44" x2="260" y2="630"/>
+    <line x1="440" y1="44" x2="440" y2="630"/><line x1="620" y1="44" x2="620" y2="630"/>
+    <line x1="800" y1="44" x2="800" y2="630"/>
+  </g>
+  <g font-size="12" fill="#1d232a">
+    <line x1="80" y1="78" x2="258" y2="78" stroke="#1d232a" marker-end="url(#arr)"/>
+    <text x="170" y="70" text-anchor="middle">① presses the button</text>
+    <rect x="205" y="88" width="110" height="24" rx="4" fill="#fff" stroke="#5b6672"/>
+    <text x="260" y="104" text-anchor="middle">relay off</text>
+
+    <line x1="260" y1="140" x2="438" y2="140" stroke="#1d232a" marker-end="url(#arr)"/>
+    <text x="350" y="132" text-anchor="middle">② stat/…/RESULT {"POWER":"OFF"}</text>
+    <line x1="440" y1="170" x2="618" y2="170" stroke="#1d232a" marker-end="url(#arr)"/>
+    <text x="530" y="162" text-anchor="middle">③ deliver</text>
+
+    <rect x="545" y="182" width="150" height="56" rx="4" fill="#e8f4ea" stroke="#2d6a3e"/>
+    <text x="555" y="200">④ no pending command</text>
+    <text x="555" y="215">   → Origin.EXTERNAL</text>
+    <text x="555" y="230">   state ON → OFF</text>
+
+    <line x1="620" y1="262" x2="798" y2="262" stroke="#1d232a" marker-end="url(#arr)"/>
+    <text x="710" y="254" text-anchor="middle">⑤ StateChanged(EXTERNAL)</text>
+    <rect x="725" y="274" width="160" height="56" rx="4" fill="#fff4e0" stroke="#9a5b00"/>
+    <text x="735" y="292">⑥ override: OFF, manual</text>
+    <text x="735" y="307">   until next SUNSET</text>
+    <text x="735" y="322">   log + status topic</text>
+
+    <rect x="20" y="350" width="865" height="30" rx="4" fill="#f2f4f6"/>
+    <text x="30" y="370" fill="#5b6672">⑦ hours later, e.g. 05:30: the schedule wants the work lights on, but the override is above it, so nothing is sent</text>
+
+    <rect x="715" y="398" width="175" height="40" rx="4" fill="#fff4e0" stroke="#9a5b00"/>
+    <text x="725" y="415">⑧ sunset: override expires</text>
+    <text x="725" y="430">   decision OFF → ON</text>
+
+    <line x1="800" y1="462" x2="622" y2="462" stroke="#1d232a" marker-end="url(#arr)"/>
+    <text x="710" y="454" text-anchor="middle">⑨ turnOn()</text>
+    <line x1="620" y1="492" x2="442" y2="492" stroke="#1d232a" marker-end="url(#arr)"/>
+    <text x="530" y="484" text-anchor="middle">cmnd/…/Power ON · pending</text>
+    <line x1="440" y1="520" x2="262" y2="520" stroke="#1d232a" marker-end="url(#arr)"/>
+    <text x="350" y="512" text-anchor="middle">deliver → relay on</text>
+    <line x1="260" y1="550" x2="438" y2="550" stroke="#1d232a" marker-end="url(#arr)"/>
+    <text x="350" y="542" text-anchor="middle">⑩ stat/…/RESULT {"POWER":"ON"}</text>
+    <line x1="440" y1="578" x2="618" y2="578" stroke="#1d232a" marker-end="url(#arr)"/>
+    <text x="530" y="570" text-anchor="middle">deliver</text>
+    <rect x="530" y="588" width="185" height="40" rx="4" fill="#e8f4ea" stroke="#2d6a3e"/>
+    <text x="540" y="605">matches pending</text>
+    <text x="540" y="620">→ COMMANDED, no override</text>
+  </g>
+</svg>
+<figcaption>Steps ④ and ⑩ are the same code path; only the pending-command check tells them apart. The person never interacts with anything but the plug.</figcaption>
+</figure>
+
+<h3>Seeing what the automation thinks, without a UI</h3>
+<ul>
+  <li><strong>Log lines:</strong> <code>Manual override: `iot-plug-009` OFF until Mon 16:33 (NEXT_SUNSET)</code>, <code>Manual override of `iot-plug-009` (OFF) expired</code>, <code>`iot-plug-009` is back to automatic: turning it ON</code>.</li>
+  <li><strong>The override store itself:</strong> each active override is a retained message on <code>wellnr/home/automation/overrides/&lt;device-id&gt;</code>, e.g. <code>{"deviceId":"iot-plug-009","state":"OFF","origin":"EXTERNAL","since":"2026-12-13T20:04:12Z","expiry":"NEXT_SUNSET"}</code>. Any MQTT client (MQTT Explorer, <code>mosquitto_sub</code>) shows them; deleting a topic (an empty retained message) sends that plug back to the automation. The broker holds at most one message per device, and nothing else accumulates.</li>
+</ul>
+
+<!-- ============================================================ -->
+<h2 id="expiry">3. Who wins: the natural expiry</h2>
+
+<table>
+<tr><th>Model</th><th>Behaviour</th><th>Verdict</th></tr>
+<tr><td>A. Schedule always wins</td><td>Reconcile every 30 s; manual changes are reverted within 30 s.</td><td>Makes the buttons useless.</td></tr>
+<tr><td>B. Last writer wins until the next group transition</td><td>What the code does today, by design.</td><td>Right idea, but fails after a restart, at 05:30 and on festive weekends.</td></tr>
+<tr><td>C. Explicit overrides with a natural expiry <span class="tag rec">recommended</span></td><td>Every external change becomes an override <code>{device, state, source, since, expiry policy}</code>. The automation skips overridden devices and enforces its decision when the override expires.</td><td>Same everyday behaviour as B, without its three failures.</td></tr>
+</table>
+
+<h3>When does an override end? The natural expiry</h3>
+<p>"Until the schedule changes its mind" is not enough, and neither is "until the next sunrise or sunset". Two requirements pull in different directions:</p>
+<ul>
+  <li>On festive days the schedule wants every light on all day. A light switched off on Saturday afternoon must come back on in the evening, not on Monday.</li>
+  <li>A light switched off in the evening must <em>not</em> come back on in the morning (05:30 for work lights, or sunrise on a festive day), only on the next evening.</li>
+</ul>
+<p>Both are met by making the expiry depend on the direction of the manual change:</p>
+<div class="callout ok">
+<p style="margin:0"><strong>Manual off</strong> holds until the next sunset: the light is back with the next evening.<br>
+<strong>Manual on</strong> holds until the next sunrise or sunset, whichever comes first: until day or night ends.<br>
+Only sunrise and sunset end an override; 00:30 and 05:30 never do.</p>
+</div>
+<table>
+<tr><th>Situation</th><th>Today (edge on group flag)</th><th>Proposed</th></tr>
+<tr><td>Normal day, kitchen (work light) switched off at 21:00</td><td><strong>Back on at 05:30</strong>: the work flag goes off at 00:30 and on at 05:30, and all 18 work lights get <code>ON</code> again</td><td>Stays off through 05:30 and the day; back on at the next sunset.</td></tr>
+<tr><td>Normal day, living room (night light) switched off at 21:00</td><td>Stays off; on at the next sunset</td><td>Same.</td></tr>
+<tr><td>Normal day, kitchen switched on at 12:00</td><td>Stays on; off at 00:30</td><td>Override ends at sunset, where the schedule wants it on anyway; off at 00:30.</td></tr>
+<tr><td>Normal day, kitchen switched on at 01:00 (during the work-light pause)</td><td>Stays on; off at sunrise</td><td>Same: override ends at sunrise, schedule wants off.</td></tr>
+<tr><td>Festive Saturday, living room switched off at 14:00</td><td>Stays off until Monday's sunset: the night flag never changes over the weekend</td><td>Back on at Saturday's sunset.</td></tr>
+<tr><td>Festive Saturday, living room switched off at 22:00</td><td>Same as above</td><td>Stays off on Sunday morning; back on at Sunday's sunset.</td></tr>
+<tr><td>Restart at 15:00 while a light is manually off</td><td>Turned back on (flags start as <code>null</code>)</td><td>If overrides are persisted: stays off until sunset.</td></tr>
+</table>
+<p>The first row shows that today's code already breaks this rule for work lights, because the 05:30 switch-on is a change of the work group's flag.</p>
+<p>So the override's expiry and the schedule's changes are two separate clocks: the <code>Timeline</code> gives the next sunrise and sunset (shifted, and computed on festive days too), the rules give the desired state. When an override expires, the reconciler enforces the current desired state, even if that state did not change.</p>
+
+<!-- ============================================================ -->
+<h2 id="origin">4. Detecting manual changes in the device layer</h2>
+
+<p>"Was this change caused by our own command?" depends on the protocol, so the device layer answers it. "What does an external change mean?" is a household rule, so the automation answers it.</p>
+<table>
+<tr><th>Device type</th><th>What it tells us</th><th>How the twin classifies</th></tr>
+<tr><td>Tasmota</td><td>Echoes every change on <code>RESULT</code>, no cause</td><td>Remembers the last command it sent; a matching report within 5 s is ours</td></tr>
+<tr><td>eWeLink (webhooks)</td><td>Nothing</td><td>Only ever <code>COMMANDED</code>; <code>supportsFeedback() = false</code></td></tr>
+<tr><td>Shelly Gen2 (if one ever arrives)</td><td>A <code>source</code> field (<code>button</code>, <code>http</code>, <code>mqtt</code>)</td><td>Maps the field directly</td></tr>
+</table>
+
+<h3>The event: an <code>Origin</code> instead of <code>fromDevice</code></h3>
+<pre><code>public enum Origin {
+    INITIAL,     // first state learned: at startup or after reconnecting. Not a manual change!
+    COMMANDED,   // confirms a command sent through this twin (also when the state didn't change)
+    EXTERNAL     // changed, and not by us: plug button, Tasmota web page, another app
+}
+
+@Value(staticConstructor = "apply")
+public class DeviceStateChangedEvent&lt;T, D extends Device&lt;T, D&gt;&gt; {
+    D device;
+    Optional&lt;T&gt; previous;
+    T value;
+    Origin origin;
+    Instant at;
+}</code></pre>
+<ul>
+  <li><strong>Why not a boolean:</strong> <code>INITIAL</code> must not create an override (at startup every plug answers the status query), and <code>COMMANDED</code> is useful on its own: it confirms a command, so an unconfirmed one can be retried.</li>
+  <li><strong>Neutral naming:</strong> the twin says <code>EXTERNAL</code>, not "manual" or "human". That an external change is a person's decision with a natural expiry is business logic. An Alexa or Home Assistant switch might later be treated differently, and that choice must not live in the plug.</li>
+</ul>
+
+<h3>The matching lives once, in the <code>Device</code> base class</h3>
+<pre><code>public abstract class Device&lt;T, D extends Device&lt;T, D&gt;&gt; {
+
+    private static final Duration CONFIRMATION_WINDOW = Duration.ofSeconds(5);
+
+    private final Clock clock;
+    private volatile T state;                   // null until first report
+    private volatile Pending&lt;T&gt; pending;        // last command sent, not yet confirmed
+
+    /** Adapters call this right before sending a command. */
+    protected void commandSent(T requested) {
+        pending = Pending.of(requested, clock.instant());
+    }
+
+    /** Adapters call this whenever the device reports its state. */
+    protected synchronized void stateReported(T reported) {
+        var previous = Optional.ofNullable(state);
+        var p = pending;
+        var confirmsCommand = p != null &amp;&amp; p.value().equals(reported)
+            &amp;&amp; p.sentAt().plus(CONFIRMATION_WINDOW).isAfter(clock.instant());
+
+        Origin origin;
+        if (confirmsCommand)              { origin = Origin.COMMANDED; pending = null; }  // consume it
+        else if (previous.isEmpty())      { origin = Origin.INITIAL; }
+        else if (!reported.equals(state)) { origin = Origin.EXTERNAL; }
+        else return;                      // repeated report, nothing new
+
+        state = reported;
+        fireEvent(DeviceStateChangedEvent.apply(self(), previous, reported, origin, clock.instant()));
+    }
+}</code></pre>
+<p>Adapters only map their protocol:</p>
+<ul>
+  <li><code>TasmatoPlug.turnOn()</code> calls <code>commandSent(true)</code>, then publishes. <code>handleResult</code> calls <code>stateReported(…)</code>. Subscribing to <code>tele/…/STATE</code> as well and calling <code>stateReported</code> with its <code>POWER</code> catches a press the service missed while disconnected, at most 5 minutes late.</li>
+  <li><code>EWeLinkSwitch</code> calls <code>commandSent</code> and, after the webhook succeeded, <code>stateReported</code>.</li>
+</ul>
+
+<h3>Edge cases</h3>
+<table>
+<tr><th>Case</th><th>Result</th></tr>
+<tr><td>A button press within 5 s after our command for the <em>same</em> state</td><td>Nothing changes physically; nothing to classify.</td></tr>
+<tr><td>A button press within 5 s after our command for the <em>opposite</em> state</td><td>Our command's <code>RESULT</code> consumes the pending entry; the press is <code>EXTERNAL</code>.</td></tr>
+<tr><td>Our command is lost</td><td>The pending entry expires after 5 s; later reports are classified normally.</td></tr>
+<tr><td>The service is disconnected during a press</td><td>The next <code>tele/…/STATE</code> (≤ 300 s) reports the new state as <code>EXTERNAL</code>; the override starts a bit late.</td></tr>
+<tr><td>A second instance (e.g. on a laptop) sends commands to the same broker</td><td>Production sees them as <code>EXTERNAL</code>. Correct, but worth knowing when testing.</td></tr>
+<tr><td>Someone switches the lamp off at the lamp</td><td>The plug stays on; only <code>SENSOR</code> shows 0 W. Not an override: switching the plug wouldn't light the lamp anyway. Useful later as a status ("lamp off at its own switch").</td></tr>
+</table>
+
+<!-- ============================================================ -->
+<h2 id="v1">5. Version 1: the smallest change that works</h2>
+<p>No rule engine yet, no UI. The existing <code>AutomaticLightningService</code> keeps its phases and group flags and learns to respect overrides.</p>
+<ol>
+  <li><strong>Classify changes</strong> as in section 4: <code>Origin</code>, <code>commandSent</code>, <code>stateReported</code> in <code>Device</code>; adapters updated.</li>
+  <li><strong>Override store</strong> (<code>ManualOverrides</code>): in memory, persisted as one retained MQTT message per device. An observer on every plug puts an override for each <code>EXTERNAL</code> event, with the natural expiry resolved from the same shifted sunrise and sunset the service uses (<code>SunSchedule</code>). If the change brings the plug back to what the schedule wants (pressing twice), the override ends instead.</li>
+  <li><strong>Respect them in the service:</strong> when switching a group, skip devices with an active override.</li>
+  <li><strong>Enforce at expiry:</strong> on each 30 s tick, remove expired overrides and give each of those devices its group's current state (<code>nightLightsTurnedOn</code> or <code>workLightsTurnedOn</code>, or on for festive days).</li>
+  <li><strong>Visibility:</strong> the log lines and the retained status topic from section 2.</li>
+</ol>
+<pre><code>// in AutomaticLightningService
+private void turnOnWorkLights() {
+    if (Objects.isNull(this.workLightsTurnedOn) || !this.workLightsTurnedOn) {
+        this.workLights.stream()
+            .filter(plug -&gt; !overrides.isActive(plug, clock.instant()))   // new
+            .forEach(plug -&gt; { plug.turnOn(); sleep(300); });
+        this.workLightsTurnedOn = true;
+    }
+}
+
+@Scheduled(fixedRate = 30_000)
+public void switchLights() {
+    overrides.removeExpired(clock.instant()).forEach(this::applyGroupState);  // new: enforce at expiry
+    … existing phase logic …
+}</code></pre>
+<table>
+<tr><th>Fixes</th><th>Doesn't fix yet</th></tr>
+<tr><td>05:30 switching manually-off work lights back on · festive weekends keeping a light off until Monday · a restart undoing manual changes (overrides are retained MQTT messages)</td>
+    <td>The outside light (no feedback) · a broker restart loses overrides if Mosquitto runs without <code>persistence true</code> (unknown; then it behaves as today)</td></tr>
+</table>
+<p>Version 1 is deliberately shaped like the target: the override store, the natural-expiry policy and the <code>Origin</code> events are kept as they are when the phases are replaced by the rule engine in section 6.</p>
+
+
+<!-- ============================================================ -->
+<h2 id="arch">6. Target architecture: a rule engine for desired state</h2>
+
+<p>The rules in section 3 are already tricky: a manual off must survive 05:30 but not the next sunset, festive days hide the schedule, and a restart must not undo anything. More rules will follow: the outside light, away mode, guests. The engine has to absorb each new requirement in one place, without every rule checking every other rule.</p>
+
+<div class="callout ok">
+<p style="margin:0"><strong>The core idea:</strong> nothing in the system <em>sends commands</em> except one reconciler. Everything else (the schedule, festive mode, the buttons on the plugs, later scenes and a UI) only states an <em>opinion</em> about what a device should be. Opinions sit in layers with a fixed priority, and the highest opinion wins. The reconciler sends a command only when the winning decision for a device <em>changes</em>.</p>
+</div>
+
+<h3>Why not "when X happens, do Y"</h3>
+<table>
+<tr><th>Approach</th><th>Manual off at 21:00, then 05:30 comes</th><th>Verdict</th></tr>
+<tr><td><strong>Trigger → action</strong> (today's code; also the Home Assistant automation style)</td>
+    <td>"At 05:30 turn on work lights" fires. To prevent it, that automation must know about manual overrides, festive days and scenes. Every new rule multiplies the checks every other rule needs.</td>
+    <td>Breaks a little more with each rule.</td></tr>
+<tr><td><strong>Generic rule engine</strong> (Drools, Easy Rules)</td>
+    <td>Facts and forward chaining; time windows, expiry and "why is it on" still have to be modelled by hand, plus a new language.</td>
+    <td>Heavy, and doesn't solve the time problem.</td></tr>
+<tr><td><strong>Desired state from layered opinions + reconciler</strong> <span class="tag rec">recommended</span></td>
+    <td>05:30 only changes the <em>schedule layer's</em> opinion. The override layer sits above it, so the decision stays "off" and nothing is sent.</td>
+    <td>A new requirement is one rule, one layer or one expiry policy. Every decision explains itself.</td></tr>
+</table>
+
+<h3>The pieces</h3>
+<figure>
+<svg viewBox="0 0 900 470" width="100%" role="img" aria-label="Component diagram of the rule engine">
+  <defs>
+    <marker id="a2" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#5b6672"/></marker>
+  </defs>
+  <rect x="360" y="20" width="330" height="370" rx="12" fill="#fbfbf9" stroke="#2d6a3e" stroke-dasharray="6 4" stroke-width="1.5"/>
+  <text x="525" y="42" font-size="12" font-weight="600" text-anchor="middle" fill="#2d6a3e">Pure core: no I/O, no threads, fixed clock in tests</text>
+  <g font-size="13" text-anchor="middle">
+    <rect x="20" y="40" width="140" height="50" rx="8" fill="#f2f4f6" stroke="#5b6672" stroke-dasharray="5 4"/>
+    <text x="90" y="62" font-weight="600" fill="#5b6672">Web UI (later)</text><text x="90" y="79" font-size="11" fill="#5b6672">writes overrides too</text>
+    <rect x="20" y="195" width="140" height="44" rx="8" fill="#e6f1f5" stroke="#1f6f8b"/>
+    <text x="90" y="216" font-weight="600">Clock</text><text x="90" y="231" font-size="11">java.time.Clock</text>
+    <rect x="20" y="252" width="140" height="50" rx="8" fill="#e6f1f5" stroke="#1f6f8b"/>
+    <text x="90" y="273" font-weight="600">Weather, calendar</text><text x="90" y="290" font-size="11">Bright Sky, FestiveDays</text>
+    <rect x="20" y="320" width="140" height="50" rx="8" fill="#e6f1f5" stroke="#1f6f8b"/>
+    <text x="90" y="341" font-weight="600">home.yaml</text><text x="90" y="358" font-size="11">devices, rules, scenes</text>
+
+    <rect x="190" y="40" width="140" height="60" rx="8" fill="#fff4e0" stroke="#9a5b00"/>
+    <text x="260" y="63" font-weight="600">Override store</text><text x="260" y="80" font-size="11">state + source +</text><text x="260" y="93" font-size="11">expiry policy</text>
+
+    <rect x="380" y="60" width="150" height="140" rx="8" fill="#e8f4ea" stroke="#2d6a3e"/>
+    <text x="455" y="80" font-weight="600">Layer stack</text>
+    <rect x="392" y="90" width="126" height="28" rx="4" fill="#fff" stroke="#c9741a"/><text x="455" y="109" font-size="11.5">1 Override</text>
+    <rect x="392" y="124" width="126" height="28" rx="4" fill="#fff" stroke="#5b6672"/><text x="455" y="143" font-size="11.5">2 Mode (festive…)</text>
+    <rect x="392" y="158" width="126" height="28" rx="4" fill="#fff" stroke="#5b6672"/><text x="455" y="177" font-size="11.5">3 Schedule rules</text>
+
+    <rect x="380" y="250" width="150" height="66" rx="8" fill="#e8f4ea" stroke="#2d6a3e"/>
+    <text x="455" y="272" font-weight="600">Timeline</text><text x="455" y="289" font-size="11">SUNRISE, SUNSET</text><text x="455" y="303" font-size="11">(all shifts in one place)</text>
+
+    <rect x="550" y="100" width="125" height="66" rx="8" fill="#e8f4ea" stroke="#2d6a3e"/>
+    <text x="612" y="123" font-weight="600">decide()</text><text x="612" y="140" font-size="11">→ Decision per</text><text x="612" y="154" font-size="11">device, with reason</text>
+
+    <rect x="720" y="100" width="160" height="66" rx="8" fill="#fff4e0" stroke="#9a5b00"/>
+    <text x="800" y="123" font-weight="600">Reconciler</text><text x="800" y="140" font-size="11">send only when the</text><text x="800" y="154" font-size="11">decision changes</text>
+    <rect x="720" y="205" width="160" height="50" rx="8" fill="#fff4e0" stroke="#9a5b00"/>
+    <text x="800" y="226" font-weight="600">Command queue</text><text x="800" y="243" font-size="11">1 thread, stagger, retry</text>
+    <rect x="720" y="295" width="160" height="50" rx="8" fill="#f2f4f6" stroke="#5b6672"/>
+    <text x="800" y="316" font-weight="600">Devices</text><text x="800" y="333" font-size="11">Tasmota ×20 · eWeLink</text>
+
+    <rect x="190" y="410" width="690" height="44" rx="8" fill="#f2f4f6" stroke="#5b6672"/>
+    <text x="535" y="430" font-weight="600">Device twins + event bus</text><text x="535" y="446" font-size="11">reported state · pending commands · DecisionChanged</text>
+  </g>
+  <g stroke="#5b6672" fill="none" stroke-width="1.4">
+    <path d="M160 65 L188 65" marker-end="url(#a2)"/>
+    <path d="M330 75 L390 104" marker-end="url(#a2)"/>
+    <path d="M160 217 L340 217 L340 270 L378 270" marker-end="url(#a2)"/>
+    <path d="M160 277 L340 277 L340 290 L378 290" marker-end="url(#a2)"/>
+    <path d="M160 345 L352 345 L352 172 L390 172" marker-end="url(#a2)"/>
+    <path d="M455 250 L455 202" marker-end="url(#a2)"/>
+    <path d="M530 133 L548 133" marker-end="url(#a2)"/>
+    <path d="M675 133 L718 133" marker-end="url(#a2)"/>
+    <path d="M800 166 L800 203" marker-end="url(#a2)"/>
+    <path d="M800 255 L800 293" marker-end="url(#a2)"/>
+    <path d="M800 345 L800 408" marker-end="url(#a2)"/>
+    <path d="M260 410 L260 102" marker-end="url(#a2)"/>
+    <path d="M175 410 L175 80 L162 80" marker-end="url(#a2)"/>
+  </g>
+  <g font-size="10.5" fill="#5b6672">
+    <text x="290" y="120">snapshot</text>
+    <text x="268" y="382">external change</text><text x="268" y="395">→ override</text>
+    <text x="180" y="395">SSE</text>
+  </g>
+</svg>
+<figcaption>Button presses on a plug come back through the twins and become overrides. A later web UI writes overrides the same way and never switches a device itself, so one path handles every source.</figcaption>
+</figure>
+
+<table>
+<tr><th>Piece</th><th>Responsibility</th><th>Knows nothing about</th></tr>
+<tr><td><strong>Timeline</strong></td><td>Named events: <code>SUNRISE</code>, <code>SUNSET</code> (with the +15 min, cloud and Christmas-season shifts), clock times like <code>00:30</code>. Answers "next SUNSET after t".</td><td>Devices, rules, overrides</td></tr>
+<tr><td><strong>Time windows</strong></td><td>Small algebra over the timeline: <code>between(SUNSET, SUNRISE)</code>, <code>.except(…)</code>, <code>.onlyOn(days)</code>. Answers "is t inside?" and "when does it next flip?".</td><td>Devices, overrides</td></tr>
+<tr><td><strong>Layers</strong></td><td>Each layer gives an <code>Opinion</code> for a device at a time, or none. Rules (target + window + state) live in the schedule layer; festive and later away mode in the mode layer; overrides on top.</td><td>Each other; how commands are sent</td></tr>
+<tr><td><strong>Expiry policies</strong></td><td>When an override ends: <code>NextEvent(SUNSET)</code>, <code>FirstOf(SUNRISE, SUNSET)</code>, <code>After(1h)</code>, <code>Never</code>. Resolved against the timeline.</td><td>Which layer created it</td></tr>
+<tr><td><strong>decide()</strong></td><td>Pure function: snapshot (time, timeline, overrides, mode) → decision per device, with the full trace of what each layer said.</td><td>MQTT, HTTP, threads</td></tr>
+<tr><td><strong>Reconciler</strong></td><td>Runs every 30 s and on every change; drops expired overrides; calls <code>decide()</code>; compares with the last decision; enqueues commands; publishes events.</td><td>Why a decision is what it is</td></tr>
+</table>
+
+<h3>How a decision is made: the layer stack</h3>
+<figure>
+<svg viewBox="0 0 900 330" width="100%" role="img" aria-label="Two evaluations of the layer stack">
+  <g font-size="12">
+    <text x="20" y="20" font-size="13" font-weight="600">Kitchen, Wednesday 05:30 (switched off by hand Tuesday 21:00)</text>
+    <rect x="20" y="34" width="410" height="44" rx="6" fill="#fff4e0" stroke="#c9741a" stroke-width="2"/>
+    <text x="32" y="53" font-weight="600">1 Override</text><text x="130" y="53">OFF · manual, Tue 21:00</text>
+    <text x="130" y="69" fill="#5b6672" font-size="11">until next SUNSET → Wed 16:30</text>
+    <text x="420" y="60" text-anchor="end" font-weight="700" fill="#c9741a">wins</text>
+    <rect x="20" y="86" width="410" height="36" rx="6" fill="#f2f4f6" stroke="#d9dee3"/>
+    <text x="32" y="109" font-weight="600" fill="#5b6672">2 Mode</text><text x="130" y="109" fill="#5b6672">no opinion (not a festive day)</text>
+    <rect x="20" y="130" width="410" height="36" rx="6" fill="#f2f4f6" stroke="#d9dee3"/>
+    <text x="32" y="153" font-weight="600" fill="#5b6672">3 Schedule</text><text x="130" y="153" fill="#5b6672">ON · work lights, 05:30 → SUNRISE</text>
+    <rect x="20" y="174" width="410" height="36" rx="6" fill="#f2f4f6" stroke="#d9dee3"/>
+    <text x="32" y="197" font-weight="600" fill="#5b6672">— Default</text><text x="130" y="197" fill="#5b6672">leave as is</text>
+    <rect x="20" y="226" width="410" height="80" rx="6" fill="#fff" stroke="#1d232a"/>
+    <text x="32" y="248" font-weight="600">Decision: OFF</text>
+    <text x="32" y="266" fill="#5b6672">last decision (Tue 21:00): OFF → unchanged</text>
+    <text x="32" y="284" font-weight="600" fill="#2d6a3e">→ no command. The 05:30 switch-on never happens.</text>
+
+    <text x="470" y="20" font-size="13" font-weight="600">Living room, festive Saturday 16:30 (off by hand at 14:00)</text>
+    <rect x="470" y="34" width="410" height="44" rx="6" fill="#f2f4f6" stroke="#d9dee3" stroke-dasharray="4 3"/>
+    <text x="482" y="53" font-weight="600" fill="#5b6672">1 Override</text><text x="580" y="53" fill="#5b6672">OFF · manual, 14:00</text>
+    <text x="580" y="69" fill="#5b6672" font-size="11">expired at SUNSET 16:30 → removed</text>
+    <rect x="470" y="86" width="410" height="36" rx="6" fill="#e8f4ea" stroke="#2d6a3e" stroke-width="2"/>
+    <text x="482" y="109" font-weight="600">2 Mode</text><text x="580" y="109">ON · festive day</text>
+    <text x="870" y="109" text-anchor="end" font-weight="700" fill="#2d6a3e">wins</text>
+    <rect x="470" y="130" width="410" height="36" rx="6" fill="#f2f4f6" stroke="#d9dee3"/>
+    <text x="482" y="153" font-weight="600" fill="#5b6672">3 Schedule</text><text x="580" y="153" fill="#5b6672">ON · night lights, SUNSET → SUNRISE</text>
+    <rect x="470" y="174" width="410" height="36" rx="6" fill="#f2f4f6" stroke="#d9dee3"/>
+    <text x="482" y="197" font-weight="600" fill="#5b6672">— Default</text><text x="580" y="197" fill="#5b6672">leave as is</text>
+    <rect x="470" y="226" width="410" height="80" rx="6" fill="#fff" stroke="#1d232a"/>
+    <text x="482" y="248" font-weight="600">Decision: ON</text>
+    <text x="482" y="266" fill="#5b6672">last decision (14:00): OFF → changed</text>
+    <text x="482" y="284" font-weight="600" fill="#2d6a3e">→ command ON. The festive day takes over again.</text>
+  </g>
+</svg>
+<figcaption>The same function produces both results. The log, and later a UI, shows the trace as "Off · manual since 21:00 · back to auto at 16:30 (then: on, work lights)".</figcaption>
+</figure>
+
+<h3>One day on the timeline</h3>
+<p>The two scenarios from section 3, drawn as the layers see them. Bars are opinions; a layer's opinion only matters where nothing above it has one.</p>
+<figure>
+<svg viewBox="0 0 900 232" width="100%" role="img" aria-label="A · Normal Tuesday → Wednesday · kitchen (group work) · switched off by hand at 21:00">
+<text x="10" y="18" font-size="13" font-weight="600">A · Normal Tuesday → Wednesday · kitchen (group work) · switched off by hand at 21:00</text>
+<line x1="164.0" y1="28" x2="164.0" y2="214" stroke="#9a5b00" stroke-dasharray=""/>
+<text x="164.0" y="228" font-size="10.5" text-anchor="middle" fill="#5b6672">sunset 16:30</text>
+<line x1="290.4" y1="28" x2="290.4" y2="214" stroke="#d9dee3" stroke-dasharray="3 3"/>
+<text x="290.4" y="228" font-size="10.5" text-anchor="middle" fill="#5b6672">21:00</text>
+<line x1="388.7" y1="28" x2="388.7" y2="214" stroke="#d9dee3" stroke-dasharray="3 3"/>
+<text x="388.7" y="228" font-size="10.5" text-anchor="middle" fill="#5b6672">00:30</text>
+<line x1="529.0" y1="28" x2="529.0" y2="214" stroke="#d9dee3" stroke-dasharray="3 3"/>
+<text x="529.0" y="228" font-size="10.5" text-anchor="middle" fill="#5b6672">05:30</text>
+<line x1="608.6" y1="28" x2="608.6" y2="214" stroke="#9a5b00" stroke-dasharray=""/>
+<text x="608.6" y="228" font-size="10.5" text-anchor="middle" fill="#5b6672">sunrise 08:20</text>
+<line x1="837.9" y1="28" x2="837.9" y2="214" stroke="#9a5b00" stroke-dasharray=""/>
+<text x="837.9" y="228" font-size="10.5" text-anchor="middle" fill="#5b6672">sunset 16:30</text>
+<text x="10" y="54" font-size="12" font-weight="600">Schedule layer</text>
+<text x="10" y="67" font-size="10" fill="#5b6672">work-lights rule</text>
+<rect x="150" y="44" width="730" height="18" fill="#f2f4f6"/>
+<rect x="150.0" y="44" width="14.0" height="18" rx="3" fill="#4a5866"/>
+<rect x="164.0" y="44" width="224.6" height="18" rx="3" fill="#f2b632"/>
+<text x="276.3" y="57" font-size="10.5" text-anchor="middle" fill="#1d232a">on</text>
+<rect x="388.7" y="44" width="140.4" height="18" rx="3" fill="#4a5866"/>
+<text x="458.8" y="57" font-size="10.5" text-anchor="middle" fill="#ffffff">off</text>
+<rect x="529.0" y="44" width="79.6" height="18" rx="3" fill="#f2b632"/>
+<text x="568.8" y="57" font-size="10.5" text-anchor="middle" fill="#1d232a">on</text>
+<rect x="608.6" y="44" width="229.3" height="18" rx="3" fill="#4a5866"/>
+<text x="723.2" y="57" font-size="10.5" text-anchor="middle" fill="#ffffff">off</text>
+<rect x="837.9" y="44" width="42.1" height="18" rx="3" fill="#f2b632"/>
+<text x="10" y="92" font-size="12" font-weight="600">Override layer</text>
+<text x="10" y="105" font-size="10" fill="#5b6672">until next SUNSET</text>
+<rect x="150" y="82" width="730" height="18" fill="#f2f4f6"/>
+<rect x="290.4" y="82" width="547.5" height="18" rx="3" fill="#c9741a"/>
+<text x="564.1" y="95" font-size="10.5" text-anchor="middle" fill="#ffffff">OFF (manual, 21:00) — the 05:30 window is hidden below it</text>
+<text x="10" y="130" font-size="12" font-weight="600">Decision</text>
+<text x="10" y="143" font-size="10" fill="#5b6672">first opinion from the top</text>
+<rect x="150" y="120" width="730" height="18" fill="#f2f4f6"/>
+<rect x="150.0" y="120" width="14.0" height="18" rx="3" fill="#4a5866"/>
+<rect x="164.0" y="120" width="126.3" height="18" rx="3" fill="#f2b632"/>
+<text x="227.2" y="133" font-size="10.5" text-anchor="middle" fill="#1d232a">on</text>
+<rect x="290.4" y="120" width="547.5" height="18" rx="3" fill="#4a5866"/>
+<text x="564.1" y="133" font-size="10.5" text-anchor="middle" fill="#ffffff">off</text>
+<rect x="837.9" y="120" width="42.1" height="18" rx="3" fill="#f2b632"/>
+<text x="10" y="168" font-size="12" font-weight="600">Commands sent</text>
+<rect x="148.0" y="157" width="32" height="18" rx="9" fill="#f2b632"/>
+<text x="164.0" y="170" font-size="10" font-weight="600" text-anchor="middle" fill="#1d232a">ON</text>
+<text x="164.0" y="188" font-size="10" text-anchor="middle" fill="#5b6672">schedule</text>
+<rect x="274.4" y="157" width="32" height="18" rx="9" fill="#4a5866"/>
+<text x="290.4" y="170" font-size="10" font-weight="600" text-anchor="middle" fill="#ffffff">OFF</text>
+<text x="290.4" y="188" font-size="10" text-anchor="middle" fill="#5b6672">manual</text>
+<circle cx="529.0" cy="166" r="9" fill="#fff" stroke="#b3261e" stroke-width="2"/>
+<line x1="523.0" y1="160" x2="535.0" y2="172" stroke="#b3261e" stroke-width="2"/>
+<text x="529.0" y="188" font-size="10.5" text-anchor="middle" fill="#b3261e">today's code: ON at 05:30</text>
+<rect x="821.9" y="157" width="32" height="18" rx="9" fill="#f2b632"/>
+<text x="837.9" y="170" font-size="10" font-weight="600" text-anchor="middle" fill="#1d232a">ON</text>
+<text x="837.9" y="188" font-size="10" text-anchor="middle" fill="#5b6672">override expired</text>
+</svg>
+<div style="height:18px"></div>
+<svg viewBox="0 0 900 282" width="100%" role="img" aria-label="B · Festive Saturday → Sunday · living room (group night) · switched off by hand at 14:00 and at 22:00">
+<text x="10" y="18" font-size="13" font-weight="600">B · Festive Saturday → Sunday · living room (group night) · switched off by hand at 14:00 and at 22:00</text>
+<line x1="198.7" y1="28" x2="198.7" y2="264" stroke="#d9dee3" stroke-dasharray="3 3"/>
+<text x="198.7" y="278" font-size="10.5" text-anchor="middle" fill="#5b6672">14:00</text>
+<line x1="259.5" y1="28" x2="259.5" y2="264" stroke="#9a5b00" stroke-dasharray=""/>
+<text x="259.5" y="278" font-size="10.5" text-anchor="middle" fill="#5b6672">sunset 16:30</text>
+<line x1="393.3" y1="28" x2="393.3" y2="264" stroke="#d9dee3" stroke-dasharray="3 3"/>
+<text x="393.3" y="278" font-size="10.5" text-anchor="middle" fill="#5b6672">22:00</text>
+<line x1="644.8" y1="28" x2="644.8" y2="264" stroke="#9a5b00" stroke-dasharray=""/>
+<text x="644.8" y="278" font-size="10.5" text-anchor="middle" fill="#5b6672">sunrise 08:20</text>
+<line x1="843.5" y1="28" x2="843.5" y2="264" stroke="#9a5b00" stroke-dasharray=""/>
+<text x="843.5" y="278" font-size="10.5" text-anchor="middle" fill="#5b6672">sunset 16:30</text>
+<text x="10" y="54" font-size="12" font-weight="600">Schedule layer</text>
+<text x="10" y="67" font-size="10" fill="#5b6672">night-lights rule</text>
+<rect x="150" y="44" width="730" height="18" fill="#f2f4f6"/>
+<rect x="259.5" y="44" width="385.3" height="18" rx="3" fill="#b8c0c8"/>
+<text x="452.1" y="57" font-size="10.5" text-anchor="middle" fill="#1d232a">on (hidden by the mode)</text>
+<rect x="843.5" y="44" width="36.5" height="18" rx="3" fill="#b8c0c8"/>
+<text x="10" y="92" font-size="12" font-weight="600">Mode layer</text>
+<text x="10" y="105" font-size="10" fill="#5b6672">festive day: all on</text>
+<rect x="150" y="82" width="730" height="18" fill="#f2f4f6"/>
+<rect x="150.0" y="82" width="730.0" height="18" rx="3" fill="#f2b632"/>
+<text x="515.0" y="95" font-size="10.5" text-anchor="middle" fill="#1d232a">on all weekend</text>
+<text x="10" y="130" font-size="12" font-weight="600">Override layer</text>
+<text x="10" y="143" font-size="10" fill="#5b6672">until next SUNSET</text>
+<rect x="150" y="120" width="730" height="18" fill="#f2f4f6"/>
+<rect x="198.7" y="120" width="60.8" height="18" rx="3" fill="#c9741a"/>
+<text x="229.1" y="133" font-size="10.5" text-anchor="middle" fill="#ffffff">OFF</text>
+<rect x="393.3" y="120" width="450.2" height="18" rx="3" fill="#c9741a"/>
+<text x="618.4" y="133" font-size="10.5" text-anchor="middle" fill="#ffffff">OFF (manual, 22:00) — still off on Sunday morning</text>
+<text x="10" y="168" font-size="12" font-weight="600">Decision</text>
+<text x="10" y="181" font-size="10" fill="#5b6672">first opinion from the top</text>
+<rect x="150" y="158" width="730" height="18" fill="#f2f4f6"/>
+<rect x="150.0" y="158" width="48.7" height="18" rx="3" fill="#f2b632"/>
+<text x="174.3" y="171" font-size="10.5" text-anchor="middle" fill="#1d232a">on</text>
+<rect x="198.7" y="158" width="60.8" height="18" rx="3" fill="#4a5866"/>
+<text x="229.1" y="171" font-size="10.5" text-anchor="middle" fill="#ffffff">off</text>
+<rect x="259.5" y="158" width="133.8" height="18" rx="3" fill="#f2b632"/>
+<text x="326.4" y="171" font-size="10.5" text-anchor="middle" fill="#1d232a">on</text>
+<rect x="393.3" y="158" width="450.2" height="18" rx="3" fill="#4a5866"/>
+<text x="618.4" y="171" font-size="10.5" text-anchor="middle" fill="#ffffff">off</text>
+<rect x="843.5" y="158" width="36.5" height="18" rx="3" fill="#f2b632"/>
+<text x="10" y="206" font-size="12" font-weight="600">Commands sent</text>
+<rect x="182.7" y="195" width="32" height="18" rx="9" fill="#4a5866"/>
+<text x="198.7" y="208" font-size="10" font-weight="600" text-anchor="middle" fill="#ffffff">OFF</text>
+<text x="198.7" y="226" font-size="10" text-anchor="middle" fill="#5b6672">manual</text>
+<rect x="243.5" y="195" width="32" height="18" rx="9" fill="#f2b632"/>
+<text x="259.5" y="208" font-size="10" font-weight="600" text-anchor="middle" fill="#1d232a">ON</text>
+<text x="259.5" y="238" font-size="10" text-anchor="middle" fill="#5b6672">override expired</text>
+<rect x="377.3" y="195" width="32" height="18" rx="9" fill="#4a5866"/>
+<text x="393.3" y="208" font-size="10" font-weight="600" text-anchor="middle" fill="#ffffff">OFF</text>
+<text x="393.3" y="226" font-size="10" text-anchor="middle" fill="#5b6672">manual</text>
+<rect x="827.5" y="195" width="32" height="18" rx="9" fill="#f2b632"/>
+<text x="843.5" y="208" font-size="10" font-weight="600" text-anchor="middle" fill="#1d232a">ON</text>
+<text x="843.5" y="226" font-size="10" text-anchor="middle" fill="#5b6672">override expired</text>
+</svg>
+<figcaption><span style="color:#f2b632">■</span> on &nbsp; <span style="color:#4a5866">■</span> off &nbsp; <span style="color:#c9741a">■</span> manual override &nbsp; <span style="color:#b8c0c8">■</span> opinion hidden by a higher layer. In A the 05:30 window still exists in the schedule layer, but the decision never sees it. In B the overrides end at sunset, never at sunrise.</figcaption>
+</figure>
+
+<h3>One rule for the reconciler</h3>
+<p>Changes of the schedule, expiring overrides and restarts all lead to the same single rule: <strong>send a command when the decided state of a device differs from the last decided state.</strong></p>
+<table>
+<tr><th>Situation</th><th>Why the decision changes (or not)</th></tr>
+<tr><td>The schedule reaches sunset</td><td>Schedule opinion flips, no layer above → decision changes → command.</td></tr>
+<tr><td>05:30 while a manual off is active</td><td>Schedule opinion flips, but the override is above it → decision unchanged → nothing.</td></tr>
+<tr><td>An override expires on a festive day</td><td>The top opinion disappears, the mode layer's "on" shows through → decision changes → command.</td></tr>
+<tr><td>An override expires at sunrise on a normal day, schedule wants off</td><td>Decision "off" before and after → nothing.</td></tr>
+<tr><td>Someone presses the button on a plug</td><td>The twin reports a change it didn't command → override with the natural expiry → decision equals what the plug already is → nothing sent.</td></tr>
+<tr><td>Restart</td><td>No last decision yet → every device gets its decision once. With persisted overrides, a manual off is re-sent as off: harmless.</td></tr>
+</table>
+<p>The reconciler compares decisions with decisions, never with the reported state, so it doesn't fight a plug it can't see. Separately, the command queue retries a command that gets no <code>RESULT</code> within ~10 s (twice), then logs the device as unreachable.</p>
+
+<h3>What it looks like in code</h3>
+<p>Rules read like the household rules. Java 17 records shown; Lombok <code>@Value</code> classes work the same.</p>
+<pre><code>// ---- automation/time: the timeline and windows ------------------------------------
+enum Event { SUNRISE, SUNSET }
+
+interface Timeline {                                   // SunTimeline: SunriseSunsetCalculator + WeatherPort + season
+    Instant next(Event event, Instant after);          // shifted: +15 min, clouds, Christmas season
+    Instant previous(Event event, Instant before);
+}
+
+interface TimeWindow {
+    boolean contains(Instant t, Timeline timeline);
+    Optional&lt;Instant&gt; nextFlip(Instant t, Timeline timeline);  // for "until …" in log lines
+
+    static TimeWindow between(TimePoint from, TimePoint to) { … }   // TimePoint: at(SUNSET), at("00:30")
+    default TimeWindow except(TimeWindow other) { … }
+    default TimeWindow onlyOn(Predicate&lt;LocalDate&gt; days) { … }
+}
+
+// ---- automation/layers: opinions ----------------------------------------------------
+record Opinion(boolean on, String source, String reason, Optional&lt;Instant&gt; until) {}
+
+interface Layer {
+    Optional&lt;Opinion&gt; opinion(Device device, Instant now, Snapshot snapshot);
+}
+
+// ---- the household's rules, in one Spring @Configuration ----------------------------
+@Bean ScheduleLayer schedule() {
+    return ScheduleLayer.of(
+        rule("Night lights after sunset")
+            .target(group("night"))
+            .on(between(at(SUNSET), at(SUNRISE))),             // outside the window: off
+        rule("Work lights after sunset, pause at night")
+            .target(group("work"))
+            .on(between(at(SUNSET), at(SUNRISE))
+                .except(between(at("00:30"), at("05:30"))))
+    );
+}
+
+@Bean ModeLayer modes() {
+    return ModeLayer.of(
+        mode("Festive day").activeOn(FestiveDays::isFestiveDay).target(all()).state(ON)
+    );
+}
+
+// ---- overrides and their natural expiry --------------------------------------------
+record Override(DeviceId device, boolean on, Source source, Instant createdAt, ExpiryPolicy expiry) {}
+
+sealed interface ExpiryPolicy {
+    record NextEvent(Event event)            implements ExpiryPolicy {}
+    record FirstOf(List&lt;ExpiryPolicy&gt; any)   implements ExpiryPolicy {}
+    record After(Duration duration)          implements ExpiryPolicy {}
+    record Never()                           implements ExpiryPolicy {}
+
+    Instant resolve(Instant createdAt, Timeline timeline);   // Instant.MAX for Never
+}
+
+@Bean NaturalExpiry naturalExpiry() {                          // the rule from section 3, in one place
+    return NaturalExpiry.of(
+        OFF, new NextEvent(SUNSET),                            // back with the next evening
+        ON,  new FirstOf(List.of(new NextEvent(SUNRISE), new NextEvent(SUNSET)))
+    );
+}
+
+// ---- the pure core ----------------------------------------------------------------
+Decision decide(Device device, Instant now, Snapshot snapshot) {
+    var trace = new ArrayList&lt;Opinion&gt;();
+    for (var layer : layers) {                                // override, mode, schedule
+        var opinion = layer.opinion(device, now, snapshot);
+        opinion.ifPresent(trace::add);
+        if (opinion.isPresent()) return Decision.of(opinion.get(), trace);
+    }
+    return Decision.leaveAsIs(trace);
+}
+
+// ---- the shell ----------------------------------------------------------------------
+@Scheduled(fixedRate = 30_000)
+synchronized void reconcile() {
+    var now = clock.instant();
+    overrides.removeExpired(now, timeline);
+    var snapshot = Snapshot.of(now, timeline, overrides.all(), registry);
+    for (var device : registry.all()) {
+        var decision = engine.decide(device, now, snapshot);
+        var previous = lastDecisions.put(device.id(), decision);
+        if (decision.hasState() &amp;&amp; (previous == null || previous.on() != decision.on())) {
+            commands.enqueue(device, decision.on(), decision.reason());
+        }
+        events.publish(DecisionChanged.of(device, decision));
+    }
+}</code></pre>
+
+<p>Two details that matter:</p>
+<ul>
+  <li><strong>Overrides store the policy, not a timestamp.</strong> "Next SUNSET after 21:00" is resolved against the current timeline every time, so if the clouds move the automation's sunset by 20 minutes, the override's expiry moves with it. Once an override has expired it is removed, so it can't come back.</li>
+  <li><strong>The engine never calls <code>LocalDate.now()</code>.</strong> Time comes from an injected <code>java.time.Clock</code>, and the weather only enters through the <code>Timeline</code>. That makes the next point possible.</li>
+</ul>
+
+<h3>Testing: the scenario table becomes the test suite</h3>
+<p>Because the core is pure, a small simulator can run a whole day in milliseconds: fixed sunrise and sunset, a fake clock that jumps from event to event, and a recording command queue. Each row of the table in section 3 becomes one test.</p>
+<pre><code>class NaturalExpiryTest {
+
+    Simulation sim = Simulation.on("2026-12-15")            // a normal Tuesday
+        .sunrise("08:20").sunset("16:30")                     // fixed timeline, no weather API
+        .device("kitchen", group("work"));
+
+    @Test
+    void manualOffInTheEveningHoldsUntilTheNextEvening() {
+        sim.at("21:00").pressButton("kitchen");
+        sim.runUntil("2026-12-16T18:00");
+
+        assertThat(sim.commands("kitchen")).containsExactly(
+            "Tue 16:30 ON   schedule: Work lights after sunset, pause at night",
+            "Tue 21:00 OFF  manual",
+            "Wed 16:30 ON   schedule: Work lights after sunset, pause at night");   // no ON at 05:30
+    }
+}</code></pre>
+<p>The same simulator runs against the real <code>FestiveDays</code> calendar to check a whole December in one test.</p>
+
+<h3>Where it lives in the code</h3>
+<pre><code>com.wellnr.home
+├── automation/              pure core: no Spring, no I/O, no threads
+│   ├── time/                Timeline, Event, TimePoint, TimeWindow, ExpiryPolicy
+│   ├── layers/              Layer, Opinion, OverrideLayer, ModeLayer, ScheduleLayer, Rule
+│   └── DecisionEngine, Decision, Snapshot
+├── application/             Spring beans with state and threads
+│   ├── Reconciler, OverrideStore, CommandQueue, DeviceRegistry
+│   ├── SunTimeline          Timeline from SunriseSunsetCalculator + WeatherPort + FestiveDays
+│   └── HouseRules           @Configuration: the rules, modes and natural expiry above
+├── framework/               device twins (existing)
+├── ports/weather/           Bright Sky adapter (existing)
+└── web/                     later: HomeController, EventStreamController, static/index.html</code></pre>
+<p><code>AutomaticLightningService</code> disappears: its sun calculation moves to <code>SunTimeline</code>, its phases become two rules and one mode, and its flags become <code>lastDecisions</code>.</p>
+
+<h3>Absorbing the next requirement</h3>
+<table>
+<tr><th>Requirement</th><th>What you add</th></tr>
+<tr><td>Outside light off at 23:00</td><td>Move it to group <code>outside</code>; one rule: <code>between(at(SUNSET), at("23:00"))</code>.</td></tr>
+<tr><td>"Movie night"</td><td>A scene, triggered by a button gesture (section 7) or later the UI: writes overrides with source <code>scene:movie</code> and policy <code>FirstOf(After(3h), NextEvent(SUNRISE))</code>.</td></tr>
+<tr><td>Away mode / vacation: lights simulate presence</td><td>A mode with its own rules (e.g. random windows in the evening), active while the mode is set. It hides the schedule but not manual overrides.</td></tr>
+<tr><td>Guests stay: guest rooms follow the night lights</td><td>A mode "guests" with a rule targeting <code>room("guests-*")</code>.</td></tr>
+<tr><td>"Leaving home" button: everything off, no exceptions</td><td>A command that clears all overrides and writes new ones with source <code>leave-home</code>; or, if it must beat everything, a layer 0 above overrides.</td></tr>
+<tr><td>A manual on should end at 00:30 for work lights after all</td><td>Change the natural-expiry policy for group <code>work</code>; no rule changes.</td></tr>
+<tr><td>Another season with longer light times</td><td>One more shift inside <code>SunTimeline</code>; no rule changes.</td></tr>
+</table>
+
+<h3>What we deliberately don't build</h3>
+<ul>
+  <li><strong>No rule language or rule editor.</strong> Rules are Java in one <code>@Configuration</code> class; that is readable, type-checked and tested by the simulator. If editing in the UI is wanted later, the rule objects (target, window, state) map directly to YAML.</li>
+  <li><strong>No exact scheduling.</strong> The reconciler keeps the 30 s tick (plus immediate runs after a command or a button press). Computing the exact next change instant is possible (<code>nextFlip</code>), but it only matters for "until …" texts in the log or a later UI.</li>
+  <li><strong>No dimming or colours yet.</strong> <code>Opinion</code> holds a boolean. If dimmable devices arrive, it becomes a small value type; the layers and the reconciler stay the same.</li>
+</ul>
+
+<!-- ============================================================ -->
+<h2 id="later-areas">7. Later: rooms, groups, scenes, smarter buttons</h2>
+
+<table>
+<tr><th>Concept</th><th>Definition</th><th>Today</th></tr>
+<tr><td><strong>Device</strong></td><td>One switchable thing with a stable id, a display name, a driver (<code>tasmota</code>, <code>ewelink</code>) and an address.</td><td><code>iot-plug-001…020</code>, <code>ewelink-switch-outside</code></td></tr>
+<tr><td><strong>Room</strong></td><td>Where a device is. Exactly one per device.</td><td>Only implied by variable names (<code>kitchenLights</code>, <code>guestsNorthLights</code>…)</td></tr>
+<tr><td><strong>Group</strong></td><td>A tag across rooms; a device has zero or more. Rules and scenes target groups.</td><td><code>nightLights</code>, <code>workLights</code></td></tr>
+<tr><td><strong>Scene</strong></td><td>A named set of states for devices, rooms or groups. Activating it writes overrides with an expiry policy.</td><td>—</td></tr>
+<tr><td><strong>Mode</strong></td><td>A house-wide state that changes which rules apply.</td><td>Festive days (automatic)</td></tr>
+</table>
+<p>One room per device plus free groups: rooms are how people think about the house, groups are how the rules cut across it (night vs. work lights). Devices, rooms, groups and scenes move into a versioned <code>home.yaml</code> loaded with <code>@ConfigurationProperties</code>:</p>
+<pre><code>home:
+  devices:
+    - { id: gallery-lights, name: Galerie,    driver: tasmota, address: iot-plug-001, room: gallery, groups: [night] }
+    - { id: piano-lights,   name: Klavier,    driver: tasmota, address: iot-plug-009, room: living,  groups: [work] }
+    - { id: plug-008,       name: "? (008)",  driver: tasmota, address: iot-plug-008, room: unknown, groups: [work] }
+    - { id: outside-lights, name: Außenlicht, driver: ewelink, room: outside, groups: [night],
+        enable-url: ${EWELINK_OUTSIDE_ENABLE_URL}, disable-url: ${EWELINK_OUTSIDE_DISABLE_URL} }
+  scenes:
+    - id: room-off
+      name: This room off
+      hold: natural
+      set: [ { room: "${trigger.room}", on: false } ]</code></pre>
+
+<h3>Smarter buttons: more than on/off without a screen</h3>
+<p>A single press must keep toggling the relay locally, so the light works even when the service or the broker is down. Tasmota can additionally report <em>double press</em> and <em>hold</em> as MQTT events through its rules (e.g. on <code>Button1#State</code>), which the service could map to actions:</p>
+<table>
+<tr><th>Gesture</th><th>Possible meaning</th></tr>
+<tr><td>Single press</td><td>Toggle this light (local), becomes an override with natural expiry</td></tr>
+<tr><td>Double press</td><td>"Back to auto": remove this device's override and apply the current decision</td></tr>
+<tr><td>Hold</td><td>Scene "this room off"</td></tr>
+</table>
+<p class="muted">To verify on the plugs' firmware before relying on it; changing the plugs' button configuration is a change on 20 devices.</p>
+
+<!-- ============================================================ -->
+<h2 id="later-ui">8. Later: a web UI</h2>
+<p>Not needed for the first versions. When it comes, the architecture above already carries it: the UI writes overrides (like a button press does) and reads decisions with their reasons.</p>
+<ul>
+  <li><strong>Serving:</strong> the embedded web server already runs. A static <code>index.html</code> in <code>src/main/resources/static/</code>, a small JSON API (<code>@RestController</code>) and live updates through Server-Sent Events (<code>SseEmitter</code>). No Node build, no Vaadin.</li>
+  <li><strong>What a click does:</strong> <code>POST /api/devices/{id}/commands {"action":"off"}</code> writes an override with source <code>ui</code> and runs the reconciler; the page shows the light as off only when the plug confirms it.</li>
+  <li><strong>Endpoints:</strong> <code>GET /api/home</code> (devices, decisions, overrides), <code>GET /api/events</code> (SSE), <code>POST …/commands</code>, <code>DELETE /api/devices/{id}/override</code> ("back to auto"), <code>POST /api/scenes/{id}/activate</code>, <code>GET /api/automation</code> (sun times, phase, why each light is on).</li>
+  <li><strong>Security:</strong> CapRover usually gives apps a public URL. Keep it on the home network or a VPN, add basic auth with the password from the deployment environment, use HTTPS, and set the container port to 8080.</li>
+</ul>
+
+<!-- ============================================================ -->
+<h2 id="fix">9. Things to fix first</h2>
+<p>Harmless while one scheduler thread is the only actor. With MQTT callbacks writing overrides, they bite.</p>
+<ul>
+  <li><code>TypedObservableSupport</code> keeps observers in a plain <code>HashMap</code>: use a <code>ConcurrentHashMap</code> or <code>CopyOnWriteArrayList</code>.</li>
+  <li>Device state fields are written on the MQTT thread and read on the scheduler thread: <code>volatile</code>, or <code>synchronized</code> as in the base-class sketch.</li>
+  <li>An observer that throws runs on the Paho callback thread and can break the subscription: wrap observer calls, or give <code>TypedObservableSupport</code> an executor (it already supports one).</li>
+  <li>Inject a <code>java.time.Clock</code> instead of calling <code>LocalDate.now(…)</code> and <code>LocalTime.now(…)</code>.</li>
+  <li>Add a <code>dev</code> profile with fake plugs and no <code>IMqttClient</code>, so tests (including <code>contextLoads</code>) run off the home network.</li>
+</ul>
+
+<!-- ============================================================ -->
+<h2 id="plan">10. Steps and effort</h2>
+<p class="muted">Rough estimates for one developer who knows the code, including tests.</p>
+<table>
+<tr><th>#</th><th>Step</th><th>Result</th><th>Effort</th></tr>
+<tr><td>1</td><td>Fixes from section 9</td><td>Nothing visible; safe to add MQTT-driven logic</td><td>½ day</td></tr>
+<tr><td>2</td><td><code>Origin</code> classification in <code>Device</code>, Tasmota and eWeLink adapters (section 4)</td><td>Button presses are recognised and logged</td><td>½ day</td></tr>
+<tr><td>3</td><td>Version 1 (section 5): override store, natural expiry, skip and enforce in <code>AutomaticLightningService</code>, status topic</td><td><strong>The buttons work as the user interface</strong></td><td>½–1 day</td></tr>
+<tr><td>4</td><td>Persist overrides as retained MQTT messages; <code>tele/…/STATE</code> as fallback</td><td>Restarts no longer undo manual changes</td><td>½ day</td></tr>
+<tr><td>5</td><td>Rule engine (section 6): <code>Timeline</code>, time windows, layers, <code>decide()</code>, reconciler, simulator tests; replaces <code>AutomaticLightningService</code></td><td>New rules are one line; every decision explains itself</td><td>3–4 days</td></tr>
+<tr><td>6 <span class="muted">(later)</span></td><td><code>home.yaml</code> with rooms and groups, scenes, double press and hold</td><td>Section 7</td><td>1–2 days</td></tr>
+<tr><td>7 <span class="muted">(later)</span></td><td>Web UI</td><td>Section 8</td><td>1–2 days</td></tr>
+</table>
+
+<!-- ============================================================ -->
+<h2 id="decisions">11. Decisions to take</h2>
+
+<div class="decision">
+  <h4>D1 · The plug buttons are the user interface for now</h4>
+  <p>No web UI in the first versions; visibility through log lines and the retained override topics. <span class="rec">Decided.</span></p>
+</div>
+<div class="decision">
+  <h4>D2 · Person vs. schedule</h4>
+  <p>Every external change becomes an override with a natural expiry: a manual off holds until the next sunset, a manual on until the next sunrise or sunset; 00:30 and 05:30 never end it. At expiry the automation enforces its current decision. <span class="rec">Recommended.</span></p>
+</div>
+<div class="decision">
+  <h4>D3 · Where detection lives</h4>
+  <p>The device twin classifies each reported change as <code>INITIAL</code>, <code>COMMANDED</code> or <code>EXTERNAL</code>, with the pending-command matching in the <code>Device</code> base class; the automation turns <code>EXTERNAL</code> into overrides. <span class="rec">Recommended.</span></p>
+</div>
+<div class="decision">
+  <h4>D4 · Order of work</h4>
+  <p>Version 1 inside the existing service first (steps 1–4), then the rule engine (step 5), keeping the override store, expiry policies and events. <span class="rec">Recommended.</span></p>
+</div>
+<div class="decision">
+  <h4>D5 · Rules</h4>
+  <p>A layered desired-state engine: overrides ▸ modes ▸ schedule rules, a pure <code>decide()</code>, one reconciler that sends only when a decision changes. Rules in Java on a small time-window algebra, tested with a simulated clock. No rule language or editor. <span class="rec">Recommended.</span></p>
+</div>
+<div class="decision">
+  <h4>Open questions</h4>
+  <ul style="margin:0">
+    <li><strong>Settled in the implementation:</strong> a manual change back to what the schedule wants ends the override (pressing twice = back to automatic). So a work light switched off at 21:00 and on again at 21:05 is switched off at 00:30 as usual.</li>
+    <li>Does the expiry use the shifted sunrise and sunset (clouds, Christmas season), as the automation does, or the astronomical ones? Proposal: the shifted ones, so overrides end exactly when the automation would act.</li>
+    <li>Should a change made from the Tasmota web page count like a button press? With Tasmota it can't be told apart anyway; proposal: yes.</li>
+    <li>Is the outside light really part of the night group, or does it get its own rule (e.g. off at 23:00)? Its manual changes can't be detected either way.</li>
+  </ul>
+</div>
+
+</main>
+</body>
+</html>

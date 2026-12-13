@@ -16,7 +16,9 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
+import java.time.Clock;
 import java.time.Duration;
+import java.time.ZoneId;
 
 @Slf4j
 @Configuration
@@ -50,6 +52,14 @@ public class ApplicationSpringConfiguration {
         });
     }
 
+    /**
+     * The clock of the house. Inject it instead of calling {@code now()} so the automation can be tested at any time.
+     */
+    @Bean
+    public Clock getClock() {
+        return Clock.system(ZoneId.of("Europe/Berlin"));
+    }
+
     @Bean
     public OkHttpClient getOkHttpClient() {
         return new OkHttpClient.Builder()
@@ -58,9 +68,9 @@ public class ApplicationSpringConfiguration {
     }
 
     @Bean
-    public EWeLinkSwitch getEWeLinkSwitch(OkHttpClient client) {
+    public EWeLinkSwitch getEWeLinkSwitch(OkHttpClient client, Clock clock) {
         return new EWeLinkSwitch(
-            "ewelink-switch-outside", eWeLinkOutsideEnableUrl, eWeLinkOutsideDisableUrl, client
+            "ewelink-switch-outside", eWeLinkOutsideEnableUrl, eWeLinkOutsideDisableUrl, client, clock
         );
     }
 
